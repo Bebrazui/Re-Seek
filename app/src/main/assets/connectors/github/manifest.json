@@ -1,0 +1,123 @@
+{
+  "api": 1,
+  "id": "github",
+  "name": "GitHub",
+  "version": "2.1.0",
+  "description": "Репозитории, issues и файлы кода на GitHub. Нужен personal access token.",
+  "category": "Код",
+  "recommended": true,
+  "base_url": "https://api.github.com",
+  "auth": {
+    "type": "bearer_paste",
+    "header": "Authorization",
+    "prefix": "Bearer ",
+    "in": "header",
+    "scopes": ["repo", "read:user"]
+  },
+  "hosts": ["api.github.com"],
+  "tools": [
+    {
+      "name": "search_repos",
+      "title": "Поиск репозиториев",
+      "description": "Поиск репозиториев по запросу с языком, звёздами и описанием.",
+      "risk": "read",
+      "params": {
+        "query": {"type": "string", "required": true, "description": "Поисковый запрос GitHub"},
+        "limit": {"type": "integer", "required": false, "default": "10", "description": "Максимум результатов"}
+      },
+      "request": {
+        "method": "GET",
+        "path": "/search/repositories",
+        "query": {"q": "{query}", "per_page": "{limit}"}
+      },
+      "response": {
+        "list_path": "items",
+        "fields": {
+          "repo": "full_name",
+          "url": "html_url",
+          "stars": "stargazers_count",
+          "language": "language",
+          "updated": "updated_at",
+          "description": "description"
+        },
+        "max_items": 15,
+        "max_chars": 6000
+      }
+    },
+    {
+      "name": "list_issues",
+      "title": "Список issues",
+      "description": "Issues и pull requests репозитория с метками и статусом.",
+      "risk": "read",
+      "params": {
+        "owner": {"type": "string", "required": true, "description": "Владелец репозитория"},
+        "repo": {"type": "string", "required": true, "description": "Имя репозитория"},
+        "state": {"type": "string", "required": false, "default": "open", "description": "open, closed или all"},
+        "limit": {"type": "integer", "required": false, "default": "20", "description": "Максимум issues"}
+      },
+      "request": {
+        "method": "GET",
+        "path": "/repos/{owner}/{repo}/issues",
+        "query": {"state": "{state}", "per_page": "{limit}"}
+      },
+      "response": {
+        "list_path": "$",
+        "fields": {
+          "number": "number",
+          "title": "title",
+          "state": "state",
+          "url": "html_url",
+          "updated": "updated_at"
+        },
+        "max_items": 30,
+        "max_chars": 6000
+      }
+    },
+    {
+      "name": "read_file",
+      "title": "Чтение файла",
+      "description": "Содержимое файла из ветки репозитория (GitHub API отдаёт base64 — runtime декодирует).",
+      "risk": "read_sensitive",
+      "params": {
+        "owner": {"type": "string", "required": true, "description": "Владелец репозитория"},
+        "repo": {"type": "string", "required": true, "description": "Имя репозитория"},
+        "path": {"type": "string", "required": true, "description": "Путь файла, например src/main.kt"}
+      },
+      "request": {
+        "method": "GET",
+        "path": "/repos/{owner}/{repo}/contents/{path}"
+      },
+      "response": {
+        "fields": {
+          "path": "path",
+          "sha": "sha",
+          "size": "size",
+          "content": "base64:content"
+        },
+        "max_chars": 12000
+      }
+    },
+    {
+      "name": "create_issue",
+      "title": "Создать issue",
+      "description": "Создание issue с заголовком и описанием. Требует подтверждения.",
+      "risk": "write",
+      "params": {
+        "owner": {"type": "string", "required": true, "description": "Владелец репозитория"},
+        "repo": {"type": "string", "required": true, "description": "Имя репозитория"},
+        "title": {"type": "string", "required": true, "description": "Заголовок issue"},
+        "body": {"type": "string", "required": false, "default": "", "description": "Текст issue"}
+      },
+      "request": {
+        "method": "POST",
+        "path": "/repos/{owner}/{repo}/issues",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"title\":\"{title}\",\"body\":\"{body}\"}"
+      },
+      "response": {
+        "fields": {"number": "number", "url": "html_url", "state": "state"},
+        "max_chars": 3000
+      }
+    }
+  ]
+}

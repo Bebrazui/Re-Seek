@@ -1,0 +1,71 @@
+{
+  "api": 1,
+  "id": "telegram",
+  "name": "Telegram",
+  "version": "1.5.0",
+  "description": "Отправка сообщений и чтение последних апдейтов бота. Токен из @BotFather.",
+  "category": "Мессенджеры",
+  "recommended": false,
+  "base_url": "https://api.telegram.org",
+  "auth": {
+    "type": "bot_token",
+    "in": "path",
+    "path_prefix": "/bot{token}",
+    "scopes": []
+  },
+  "hosts": ["api.telegram.org"],
+  "tools": [
+    {
+      "name": "send_message",
+      "title": "Отправить сообщение",
+      "description": "Сообщение в чат от имени бота. Требует подтверждения.",
+      "risk": "write",
+      "params": {
+        "chat_id": {"type": "string", "required": true, "description": "id чата или @username канала"},
+        "text": {"type": "string", "required": true, "description": "Текст сообщения"},
+        "parse_mode": {"type": "string", "required": false, "default": "Markdown", "description": "Markdown или HTML"}
+      },
+      "request": {
+        "method": "POST",
+        "path": "/sendMessage",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"chat_id\":\"{chat_id}\",\"text\":\"{text}\",\"parse_mode\":\"{parse_mode}\"}"
+      },
+      "response": {
+        "fields": {
+          "message_id": "result.message_id",
+          "date": "result.date",
+          "chat": "result.chat.title",
+          "text": "result.text"
+        },
+        "max_chars": 3000
+      }
+    },
+    {
+      "name": "recent_updates",
+      "title": "Последние апдейты",
+      "description": "Последние входящие сообщения и события бота.",
+      "risk": "read",
+      "params": {
+        "limit": {"type": "integer", "required": false, "default": "10", "description": "Максимум апдейтов"}
+      },
+      "request": {
+        "method": "GET",
+        "path": "/getUpdates",
+        "query": {"limit": "{limit}", "timeout": "0"}
+      },
+      "response": {
+        "list_path": "result",
+        "fields": {
+          "update_id": "update_id",
+          "chat": "message.chat.title",
+          "from": "message.from.username",
+          "text": "message.text",
+          "date": "message.date"
+        },
+        "max_items": 20,
+        "max_chars": 5000
+      }
+    }
+  ]
+}

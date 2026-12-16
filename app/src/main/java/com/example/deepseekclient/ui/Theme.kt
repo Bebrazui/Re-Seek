@@ -1,0 +1,253 @@
+package com.example.deepseekclient.ui
+
+import android.content.Context
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.deepseekclient.R
+
+object ThemeTokens {
+    val Success = Color(0xFF10B981)
+
+    val SpacingXs = 4.dp
+    val SpacingSm = 8.dp
+    val SpacingMd = 12.dp
+    val SpacingLg = 16.dp
+    val SpacingXl = 20.dp
+
+    val RadiusSm = 7.dp
+    val RadiusMd = 10.dp
+    val RadiusLg = 14.dp
+    val RadiusXl = 18.dp
+    val RadiusPill = 999.dp
+
+    val IconSm = 16.dp
+    val IconMd = 20.dp
+    val CaptchaHeight = 500.dp
+}
+
+@Immutable
+data class DeepUpgradePalette(
+    val isDark: Boolean,
+    val bgPage: Color,
+    val bgSidebar: Color,
+    val bgSurface: Color,
+    val bgSurfaceSub: Color,
+    val bgHover: Color,
+    val bgActive: Color,
+    val bgCode: Color,
+    val textPrimary: Color,
+    val textBody: Color,
+    val textMuted: Color,
+    val textDim: Color,
+    val borderSubtle: Color,
+    val borderDefault: Color,
+    val borderFocus: Color,
+    val accent: Color,
+    val accentSoft: Color,
+    val accentText: Color,
+    val accentWarn: Color,
+    val accentDanger: Color,
+    val accentOk: Color
+)
+
+val DarkDeepUpgradePalette = DeepUpgradePalette(
+    isDark = true,
+    bgPage = Color(0xFF0E0E0E),
+    bgSidebar = Color(0xFF151515),
+    bgSurface = Color(0xFF1C1C1C),
+    bgSurfaceSub = Color(0xFF242424),
+    bgHover = Color(0xFF2B2B2B),
+    bgActive = Color(0xFF323232),
+    bgCode = Color(0xFF111111),
+    textPrimary = Color(0xFFF2F2F2),
+    textBody = Color(0xFFD6D6D6),
+    textMuted = Color(0xFF8E8E8E),
+    textDim = Color(0xFF626262),
+    borderSubtle = Color(0x0EFFFFFF),
+    borderDefault = Color(0x1CFFFFFF),
+    borderFocus = Color(0xFF525252),
+    accent = Color(0xFFD4D4D4),
+    accentSoft = Color(0x17FFFFFF),
+    accentText = Color(0xFFF2F2F2),
+    accentWarn = Color(0xFFD97706),
+    accentDanger = Color(0xFFDC2626),
+    accentOk = Color(0xFF10B981)
+)
+
+val LightDeepUpgradePalette = DeepUpgradePalette(
+    isDark = false,
+    bgPage = Color(0xFFFAFAFA),
+    bgSidebar = Color(0xFFF2F2F2),
+    bgSurface = Color(0xFFFFFFFF),
+    bgSurfaceSub = Color(0xFFEBEBEB),
+    bgHover = Color(0xFFE2E2E2),
+    bgActive = Color(0xFFD7D7D7),
+    bgCode = Color(0xFFF4F4F4),
+    textPrimary = Color(0xFF171717),
+    textBody = Color(0xFF262626),
+    textMuted = Color(0xFF525252),
+    textDim = Color(0xFF737373),
+    borderSubtle = Color(0x12000000),
+    borderDefault = Color(0x24000000),
+    borderFocus = Color(0xFF525252),
+    accent = Color(0xFF262626),
+    accentSoft = Color(0x12000000),
+    accentText = Color(0xFF171717),
+    accentWarn = Color(0xFFD97706),
+    accentDanger = Color(0xFFDC2626),
+    accentOk = Color(0xFF059669)
+)
+
+val LocalDeepUpgradeColors = staticCompositionLocalOf { DarkDeepUpgradePalette }
+
+val MaterialTheme.deepUpgrade: DeepUpgradePalette
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDeepUpgradeColors.current
+
+val OnestFontFamily = FontFamily(
+    Font(R.font.onest_regular, FontWeight.Normal),
+    Font(R.font.onest_medium, FontWeight.Medium),
+    Font(R.font.onest_semibold, FontWeight.SemiBold),
+    Font(R.font.onest_bold, FontWeight.Bold)
+)
+
+private val DeepUpgradeTypography = Typography(
+    titleLarge = TextStyle(fontFamily = OnestFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp),
+    titleMedium = TextStyle(fontFamily = OnestFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp),
+    titleSmall = TextStyle(fontFamily = OnestFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, lineHeight = 18.sp),
+    bodyLarge = TextStyle(fontFamily = OnestFontFamily, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 23.sp),
+    bodyMedium = TextStyle(fontFamily = OnestFontFamily, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 22.sp),
+    bodySmall = TextStyle(fontFamily = OnestFontFamily, fontWeight = FontWeight.Normal, fontSize = 12.5.sp, lineHeight = 18.sp),
+    labelLarge = TextStyle(fontFamily = OnestFontFamily, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp),
+    labelMedium = TextStyle(fontFamily = OnestFontFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
+    labelSmall = TextStyle(fontFamily = OnestFontFamily, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp)
+)
+
+class DeepSeekUiPrefs(context: Context) {
+    private val prefs = context.getSharedPreferences("deepseek_ui_prefs", Context.MODE_PRIVATE)
+
+    fun isDarkTheme(): Boolean = prefs.getBoolean(KEY_DARK_THEME, true)
+
+    fun setDarkTheme(dark: Boolean) {
+        prefs.edit().putBoolean(KEY_DARK_THEME, dark).apply()
+    }
+
+    fun isAgentAutoApprove(): Boolean = prefs.getBoolean(KEY_AUTO_APPROVE, false)
+
+    fun setAgentAutoApprove(autoApprove: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_APPROVE, autoApprove).apply()
+    }
+
+    fun agentTimeoutSec(): Int = prefs.getInt(KEY_COMMAND_TIMEOUT_SEC, 30).coerceIn(5, 600)
+
+    fun setAgentTimeoutSec(seconds: Int) {
+        prefs.edit().putInt(KEY_COMMAND_TIMEOUT_SEC, seconds.coerceIn(5, 600)).apply()
+    }
+
+    fun responseLanguage(): String = prefs.getString(KEY_RESPONSE_LANGUAGE, "").orEmpty()
+
+    fun setResponseLanguage(language: String) {
+        prefs.edit().putString(KEY_RESPONSE_LANGUAGE, language.trim()).apply()
+    }
+
+    fun userMemory(): String = prefs.getString(KEY_USER_MEMORY, "").orEmpty()
+
+    fun setUserMemory(memory: String) {
+        prefs.edit().putString(KEY_USER_MEMORY, memory).apply()
+    }
+
+    fun photoPickerMode(): String = prefs.getString(KEY_PHOTO_PICKER_MODE, PickerModeIds.SYSTEM) ?: PickerModeIds.SYSTEM
+
+    fun setPhotoPickerMode(mode: String) {
+        prefs.edit().putString(KEY_PHOTO_PICKER_MODE, mode).apply()
+    }
+
+    fun filePickerMode(): String = prefs.getString(KEY_FILE_PICKER_MODE, PickerModeIds.SYSTEM) ?: PickerModeIds.SYSTEM
+
+    fun setFilePickerMode(mode: String) {
+        prefs.edit().putString(KEY_FILE_PICKER_MODE, mode).apply()
+    }
+
+    fun customPickers(): List<CustomPickerConfig> =
+        PickerConfigSerializer.decode(prefs.getString(KEY_CUSTOM_PICKERS, "").orEmpty())
+
+    fun setCustomPickers(list: List<CustomPickerConfig>) {
+        prefs.edit().putString(KEY_CUSTOM_PICKERS, PickerConfigSerializer.encode(list)).apply()
+    }
+
+    private companion object {
+        const val KEY_DARK_THEME = "dark_theme"
+        const val KEY_AUTO_APPROVE = "agent_auto_approve"
+        const val KEY_COMMAND_TIMEOUT_SEC = "agent_timeout_sec"
+        const val KEY_RESPONSE_LANGUAGE = "response_language"
+        const val KEY_USER_MEMORY = "user_memory"
+        const val KEY_PHOTO_PICKER_MODE = "photo_picker_mode"
+        const val KEY_FILE_PICKER_MODE = "file_picker_mode"
+        const val KEY_CUSTOM_PICKERS = "custom_pickers_json"
+    }
+}
+
+@Composable
+fun DeepSeekTheme(
+    darkTheme: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    val palette = if (darkTheme) DarkDeepUpgradePalette else LightDeepUpgradePalette
+
+    val colorScheme = if (darkTheme) {
+        darkColorScheme(
+            primary = palette.textPrimary,
+            onPrimary = palette.bgPage,
+            background = palette.bgPage,
+            onBackground = palette.textPrimary,
+            surface = palette.bgSurface,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.bgSurfaceSub,
+            onSurfaceVariant = palette.textMuted,
+            secondaryContainer = palette.bgSurface,
+            onSecondaryContainer = palette.textPrimary,
+            outline = palette.borderDefault,
+            outlineVariant = palette.borderSubtle,
+            error = palette.accentDanger
+        )
+    } else {
+        lightColorScheme(
+            primary = palette.textPrimary,
+            onPrimary = palette.bgPage,
+            background = palette.bgPage,
+            onBackground = palette.textPrimary,
+            surface = palette.bgSurface,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.bgSurfaceSub,
+            onSurfaceVariant = palette.textMuted,
+            secondaryContainer = palette.bgSurfaceSub,
+            onSecondaryContainer = palette.textPrimary,
+            outline = palette.borderDefault,
+            outlineVariant = palette.borderSubtle,
+            error = palette.accentDanger
+        )
+    }
+
+    CompositionLocalProvider(LocalDeepUpgradeColors provides palette) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = DeepUpgradeTypography,
+            content = content
+        )
+    }
+}

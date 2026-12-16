@@ -1,0 +1,106 @@
+{
+  "api": 1,
+  "id": "gmail",
+  "name": "Gmail",
+  "version": "1.4.0",
+  "description": "Почта Gmail: поиск, чтение писем и тредов, метки. Только чтение.",
+  "category": "Почта",
+  "recommended": true,
+  "base_url": "https://gmail.googleapis.com",
+  "auth": {
+    "type": "oauth2_pkce",
+    "header": "Authorization",
+    "prefix": "Bearer ",
+    "in": "header",
+    "scopes": ["https://www.googleapis.com/auth/gmail.readonly"]
+  },
+  "hosts": ["gmail.googleapis.com"],
+  "tools": [
+    {
+      "name": "search",
+      "title": "Поиск писем",
+      "description": "Поиск по запросу Gmail: до 20 результатов с id письма и треда.",
+      "risk": "read",
+      "params": {
+        "query": {"type": "string", "required": true, "description": "Запрос в синтаксисе Gmail, например from:boss@company.com newer_than:7d"},
+        "limit": {"type": "integer", "required": false, "default": "10", "description": "Максимум результатов"}
+      },
+      "request": {
+        "method": "GET",
+        "path": "/gmail/v1/users/me/messages",
+        "query": {"q": "{query}", "maxResults": "{limit}"}
+      },
+      "response": {
+        "list_path": "messages",
+        "fields": {"id": "id", "thread_id": "threadId"},
+        "max_items": 20,
+        "max_chars": 4000
+      }
+    },
+    {
+      "name": "read",
+      "title": "Чтение письма",
+      "description": "Заголовки, сниппет и метки письма по id.",
+      "risk": "read_sensitive",
+      "params": {
+        "id": {"type": "string", "required": true, "description": "id письма из gmail.search"}
+      },
+      "request": {
+        "method": "GET",
+        "path": "/gmail/v1/users/me/messages/{id}",
+        "query": {"format": "full"}
+      },
+      "response": {
+        "fields": {
+          "id": "id",
+          "thread_id": "threadId",
+          "snippet": "snippet",
+          "internal_date": "internalDate",
+          "labels": "labelIds"
+        },
+        "max_chars": 6000
+      }
+    },
+    {
+      "name": "thread",
+      "title": "Сводка треда",
+      "description": "Сообщения треда: id, сниппет, дата и метки без полного текста.",
+      "risk": "read",
+      "params": {
+        "id": {"type": "string", "required": true, "description": "id треда из gmail.search"}
+      },
+      "request": {
+        "method": "GET",
+        "path": "/gmail/v1/users/me/threads/{id}",
+        "query": {"format": "metadata"}
+      },
+      "response": {
+        "list_path": "messages",
+        "fields": {
+          "id": "id",
+          "snippet": "snippet",
+          "date": "internalDate",
+          "labels": "labelIds"
+        },
+        "max_items": 30,
+        "max_chars": 6000
+      }
+    },
+    {
+      "name": "labels",
+      "title": "Метки",
+      "description": "Список системных и пользовательских меток ящика.",
+      "risk": "read",
+      "request": {
+        "method": "GET",
+        "path": "/gmail/v1/users/me/labels"
+      },
+      "response": {
+        "list_path": "labels",
+        "fields": {"id": "id", "name": "name", "type": "type"},
+        "max_items": 50,
+        "max_chars": 4000
+      }
+    }
+  ]
+}

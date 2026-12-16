@@ -1,0 +1,53 @@
+{
+  "api": 1,
+  "id": "open_meteo",
+  "name": "Погода",
+  "version": "1.1.0",
+  "description": "Прогноз погоды по координатам без ключа API.",
+  "category": "Данные",
+  "recommended": true,
+  "base_url": "https://api.open-meteo.com",
+  "auth": {
+    "type": "none",
+    "scopes": []
+  },
+  "hosts": ["api.open-meteo.com"],
+  "tools": [
+    {
+      "name": "forecast",
+      "title": "Прогноз",
+      "description": "Текущая погода и прогноз по дням: температура, осадки, ветер.",
+      "risk": "read",
+      "params": {
+        "latitude": {"type": "number", "required": true, "description": "Широта, например 55.75"},
+        "longitude": {"type": "number", "required": true, "description": "Долгота, например 37.62"},
+        "days": {"type": "integer", "required": false, "default": "3", "description": "Дней прогноза, 1–7"}
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v1/forecast",
+        "query": {
+          "latitude": "{latitude}",
+          "longitude": "{longitude}",
+          "current": "temperature_2m,precipitation,wind_speed_10m",
+          "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum",
+          "timezone": "auto",
+          "forecast_days": "{days}"
+        }
+      },
+      "response": {
+        "fields": {
+          "timezone": "timezone",
+          "now_temp": "current.temperature_2m",
+          "now_precip": "current.precipitation",
+          "now_wind": "current.wind_speed_10m",
+          "days": "daily.time",
+          "max": "daily.temperature_2m_max",
+          "min": "daily.temperature_2m_min",
+          "precip": "daily.precipitation_sum"
+        },
+        "max_chars": 4000
+      }
+    }
+  ]
+}

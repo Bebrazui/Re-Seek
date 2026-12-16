@@ -1,0 +1,2129 @@
+package com.example.deepseekclient.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.example.deepseekclient.data.ChatSession
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+data class StarterPromptItem(val label: String, val prompt: String)
+
+val DeepUpgradeStarterPrompts = listOf(
+    StarterPromptItem(
+        label = "Разобрать и улучшить код",
+        prompt = "Разбери этот код, найди узкие места и предложи чистый рефакторинг:\n\n"
+    ),
+    StarterPromptItem(
+        label = "Сравнить варианты",
+        prompt = "Сравни два подхода в таблице с плюсами, минусами и итоговой рекомендацией: "
+    ),
+    StarterPromptItem(
+        label = "Составить пошаговый план",
+        prompt = "Составь чёткий пошаговый план действий для задачи: "
+    ),
+    StarterPromptItem(
+        label = "Объяснить простыми словами",
+        prompt = "Объясни простыми словами и на коротком примере, как работает "
+    )
+)
+
+private val RotatingComposerPrompts = listOf(
+    "Спросите что угодно…",
+    "Разбери код и найди, что можно упростить…",
+    "Сравни два решения по плюсам, минусам и рискам…",
+    "Напиши рабочий скрипт без заглушек для задачи…",
+    "Объясни простыми словами, как это устроено внутри…",
+    "Составь чёткий план действий по шагам…",
+    "Найди ошибку в логе и предложи минимальный фикс…"
+)
+
+@Immutable
+data class UsageMetrics(
+    val contextFraction: Float = 0f,
+    val totalTokens: Long = 0L,
+    val inputTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val tokensPerSecond: Float? = null
+)
+
+@Composable
+fun ChatDrawerContent(
+    sessions: List<ChatSession>,
+    activeSessionId: String?,
+    hasMore: Boolean,
+    loading: Boolean,
+    errorText: String?,
+    accountLabel: String?,
+    isDarkTheme: Boolean,
+    onNewChat: () -> Unit,
+    onSelectSession: (ChatSession) -> Unit,
+    onDeleteSession: (ChatSession) -> Unit,
+    onLoadMore: () -> Unit,
+    connectorsCount: Int,
+    onOpenConnectors: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onLogout: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    var searchQuery by remember { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
+    var plusAngle by remember { mutableFloatStateOf(0f) }
+    val animatedPlusAngle by animateFloatAsState(
+        targetValue = plusAngle,
+        animationSpec = tween(durationMillis = 360, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)),
+        label = "plusRotate"
+    )
+    var themeAngle by remember { mutableFloatStateOf(0f) }
+    val animatedThemeAngle by animateFloatAsState(
+        targetValue = themeAngle,
+        animationSpec = tween(durationMillis = 680, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)),
+        label = "themeRotate"
+    )
+    val searchIconAngle by animateFloatAsState(
+        targetValue = if (searchFocused) -12f else 0f,
+        animationSpec = tween(durationMillis = 240),
+        label = "searchIconAngle"
+    )
+
+    val filtered = remember(sessions, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) sessions else sessions.filter {
+            (it.title ?: "Без названия").contains(q, ignoreCase = true) ||
+                it.id.contains(q, ignoreCase = true)
+        }
+    }
+
+    ModalDrawerSheet(
+        modifier = Modifier.width(296.dp),
+        drawerContainerColor = du.bgSidebar,
+        drawerContentColor = du.textBody
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "DeepUpgrade",
+                    color = du.textPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp
+                )
+                IconButton(
+                    onClick = {
+                        plusAngle += 180f
+                        onNewChat()
+                    },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Add,
+                        contentDescription = "Новый чат",
+                        tint = du.textMuted,
+                        modifier = Modifier.size(18.dp).rotate(animatedPlusAngle)
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                color = du.bgSurface,
+                border = BorderStroke(1.dp, if (searchFocused) du.borderFocus else du.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Search,
+                        contentDescription = null,
+                        tint = if (searchFocused) du.textBody else du.textDim,
+                        modifier = Modifier.size(15.dp).rotate(searchIconAngle)
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = "Поиск по чатам",
+                                color = du.textDim,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(color = du.textPrimary),
+                            cursorBrush = SolidColor(du.textPrimary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { searchFocused = it.isFocused }
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        Icon(
+                            imageVector = AppIcons.Close,
+                            contentDescription = "Очистить поиск",
+                            tint = du.textDim,
+                            modifier = Modifier.size(14.dp).clickable { searchQuery = "" }
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Surface(
+                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                color = du.accentSoft,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                    .clickable(onClick = onOpenConnectors)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
+                            .background(du.bgSurface),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Connectors,
+                            contentDescription = null,
+                            tint = du.textPrimary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Коннекторы",
+                            color = du.textPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Сервисы и инструменты",
+                            color = du.textMuted,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    if (connectorsCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(du.textPrimary)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = connectorsCount.toString(),
+                                color = du.bgPage,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = AppIcons.ExpandMore,
+                        contentDescription = null,
+                        tint = du.textMuted,
+                        modifier = Modifier.size(16.dp).rotate(-90f)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            if (loading && sessions.isEmpty()) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    color = du.accent,
+                    trackColor = du.borderSubtle
+                )
+            }
+            errorText?.let { msg ->
+                Text(
+                    text = msg,
+                    color = du.accentDanger,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (filtered.isEmpty() && !loading) {
+                    item {
+                        Text(
+                            text = if (searchQuery.isBlank()) "История диалогов пуста" else "Ничего не найдено",
+                            color = du.textDim,
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp)
+                        )
+                    }
+                }
+                items(filtered, key = { it.id }) { item ->
+                    val isActive = item.id == activeSessionId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                            .background(if (isActive) du.bgActive else du.bgSidebar)
+                            .clickable { onSelectSession(item) }
+                            .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = item.title ?: "Без названия",
+                            color = if (isActive) du.textPrimary else du.textMuted,
+                            fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { onDeleteSession(item) },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Delete,
+                                contentDescription = "Удалить чат",
+                                tint = du.textDim,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+                if (hasMore && searchQuery.isBlank()) {
+                    item {
+                        OutlinedButton(
+                            onClick = onLoadMore,
+                            enabled = !loading,
+                            border = BorderStroke(1.dp, du.borderDefault),
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        ) {
+                            Text("Показать ещё", color = du.textBody, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = du.borderSubtle, modifier = Modifier.padding(vertical = 8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                        .padding(horizontal = 4.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
+                            .background(du.bgSurfaceSub),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Account,
+                            contentDescription = null,
+                            tint = du.textMuted,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    Text(
+                        text = accountLabel?.ifBlank { null } ?: "Аккаунт",
+                        color = du.textBody,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        themeAngle += 180f
+                        onToggleTheme()
+                    },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    val sunAlpha by animateFloatAsState(
+                        targetValue = if (isDarkTheme) 1f else 0f,
+                        animationSpec = tween(320),
+                        label = "sunAlpha"
+                    )
+                    val moonAlpha by animateFloatAsState(
+                        targetValue = if (isDarkTheme) 0f else 1f,
+                        animationSpec = tween(320),
+                        label = "moonAlpha"
+                    )
+                    Box(
+                        modifier = Modifier.size(17.dp).rotate(animatedThemeAngle),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Sun,
+                            contentDescription = "Светлая тема",
+                            tint = du.textMuted,
+                            modifier = Modifier.fillMaxSize().alpha(sunAlpha)
+                        )
+                        Icon(
+                            imageVector = AppIcons.Moon,
+                            contentDescription = "Тёмная тема",
+                            tint = du.textMuted,
+                            modifier = Modifier.fillMaxSize().alpha(moonAlpha)
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Settings,
+                        contentDescription = "Настройки",
+                        tint = du.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onLogout,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Logout,
+                        contentDescription = "Выйти",
+                        tint = du.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TopUsageBadge(usage: UsageMetrics) {
+    val du = MaterialTheme.deepUpgrade
+    val clamped = usage.contextFraction.coerceIn(0f, 1f)
+    val isWarn = clamped >= 0.8f
+    val ringColor = if (isWarn) du.accentWarn else du.accent
+    val pctValue = clamped * 100f
+    val pctText = when {
+        pctValue <= 0f && usage.totalTokens <= 0L -> "0%"
+        pctValue < 0.1f -> "<0.1%"
+        pctValue < 10f -> "${((pctValue * 10f).roundToInt() / 10f)}%"
+        else -> "${pctValue.roundToInt()}%"
+    }
+    val tokensPart = if (usage.totalTokens > 0L) " · ${formatCompactTokens(usage.totalTokens)}" else ""
+    val speedPart = usage.tokensPerSecond?.takeIf { it > 0.1f }?.let {
+        " · ${((it * 10f).roundToInt() / 10f)} т/с"
+    }.orEmpty()
+    var detailsOpen by remember { mutableStateOf(false) }
+
+    Box {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { detailsOpen = true }
+                .padding(horizontal = 4.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Canvas(modifier = Modifier.size(15.dp)) {
+                val stroke = 2.2.dp.toPx()
+                drawArc(
+                    color = du.borderDefault,
+                    startAngle = -90f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = ringColor,
+                    startAngle = -90f,
+                    sweepAngle = 360f * clamped.coerceAtLeast(if (usage.totalTokens > 0L) 0.02f else 0f),
+                    useCenter = false,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                )
+            }
+            Text(
+                text = pctText + tokensPart + speedPart,
+                color = if (isWarn) du.accentWarn else du.textMuted,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+
+        DropdownMenu(
+            expanded = detailsOpen,
+            onDismissRequest = { detailsOpen = false },
+            containerColor = du.bgSurface
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                UsageDetailLine(label = "Контекст", value = pctText, valueColor = if (isWarn) du.accentWarn else du.textPrimary)
+                UsageDetailLine(label = "Всего токенов", value = "${usage.totalTokens}", valueColor = du.textPrimary)
+                if (usage.inputTokens > 0L) {
+                    UsageDetailLine(label = "Вход", value = "${usage.inputTokens}", valueColor = du.textMuted)
+                }
+                if (usage.outputTokens > 0L) {
+                    UsageDetailLine(label = "Выход", value = "${usage.outputTokens}", valueColor = du.textMuted)
+                }
+                usage.tokensPerSecond?.takeIf { it > 0.1f }?.let { spd ->
+                    UsageDetailLine(
+                        label = "Скорость",
+                        value = "${((spd * 10f).roundToInt() / 10f)} т/с",
+                        valueColor = du.textMuted
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsageDetailLine(label: String, value: String, valueColor: androidx.compose.ui.graphics.Color) {
+    val du = MaterialTheme.deepUpgrade
+    Row(
+        modifier = Modifier.width(172.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = du.textMuted,
+            style = MaterialTheme.typography.labelSmall
+        )
+        Text(
+            text = value,
+            color = valueColor,
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
+
+private fun formatCompactTokens(tokens: Long): String {
+    return when {
+        tokens < 1_000L -> "$tokens т"
+        tokens < 1_000_000L -> {
+            val k = (tokens / 100f).roundToInt() / 10f
+            val str = if (k % 1f == 0f) k.toInt().toString() else k.toString()
+            "${str}K т"
+        }
+        else -> {
+            val m = (tokens / 100_000f).roundToInt() / 10f
+            val str = if (m % 1f == 0f) m.toInt().toString() else m.toString()
+            "${str}M т"
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EmptyChatStage(
+    onSelectStarter: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val du = MaterialTheme.deepUpgrade
+    val titleAlpha = remember { Animatable(0f) }
+    val titleY = remember { Animatable(10f) }
+    val subAlpha = remember { Animatable(0f) }
+    val subY = remember { Animatable(10f) }
+    val pillAlphas = remember { List(DeepUpgradeStarterPrompts.size) { Animatable(0f) } }
+    val pillYs = remember { List(DeepUpgradeStarterPrompts.size) { Animatable(10f) } }
+
+    LaunchedEffect(Unit) {
+        val easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+        launch {
+            titleAlpha.animateTo(1f, tween(340, easing = easing))
+        }
+        launch {
+            titleY.animateTo(0f, tween(340, easing = easing))
+        }
+        launch {
+            delay(45)
+            subAlpha.animateTo(1f, tween(340, easing = easing))
+        }
+        launch {
+            delay(45)
+            subY.animateTo(0f, tween(340, easing = easing))
+        }
+        DeepUpgradeStarterPrompts.indices.forEach { idx ->
+            val delayMs = 80 + idx * 35
+            launch {
+                delay(delayMs.toLong())
+                pillAlphas[idx].animateTo(1f, tween(320, easing = easing))
+            }
+            launch {
+                delay(delayMs.toLong())
+                pillYs[idx].animateTo(0f, tween(320, easing = easing))
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = "Чем помочь?",
+            color = du.textPrimary,
+            style = MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .alpha(titleAlpha.value)
+                .offset { IntOffset(0, titleY.value.dp.toPx().roundToInt()) }
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Спрашивайте, разбирайте код или включайте глубокий анализ и поиск.",
+            color = du.textMuted,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .alpha(subAlpha.value)
+                .offset { IntOffset(0, subY.value.dp.toPx().roundToInt()) }
+        )
+        Spacer(Modifier.height(16.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DeepUpgradeStarterPrompts.forEachIndexed { idx, item ->
+                Surface(
+                    shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+                    color = du.bgSurface,
+                    border = BorderStroke(1.dp, du.borderSubtle),
+                    modifier = Modifier
+                        .alpha(pillAlphas[idx].value)
+                        .offset { IntOffset(0, pillYs[idx].value.dp.toPx().roundToInt()) }
+                        .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                        .clickable { onSelectStarter(item.prompt) }
+                ) {
+                    Text(
+                        text = item.label,
+                        color = du.textBody,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DeepUpgradeComposer(
+    prompt: String,
+    onPromptChange: (String) -> Unit,
+    attachments: List<ChatAttachment>,
+    onRemoveAttachment: (String) -> Unit,
+    onOpenAttachSheet: () -> Unit,
+    thinkingEnabled: Boolean,
+    onToggleThinking: () -> Unit,
+    searchEnabled: Boolean,
+    onToggleSearch: () -> Unit,
+    agentEnabled: Boolean,
+    onToggleAgent: () -> Unit,
+    streaming: Boolean,
+    streamStageLabel: String,
+    onOpenLiveVoice: () -> Unit,
+    onSend: () -> Unit,
+    onStop: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    var focused by remember { mutableStateOf(false) }
+    var placeholderIdx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(prompt.isEmpty()) {
+        if (prompt.isNotEmpty()) return@LaunchedEffect
+        while (true) {
+            delay(5000)
+            placeholderIdx = (placeholderIdx + 1) % RotatingComposerPrompts.size
+        }
+    }
+
+    val uploadingAny = attachments.any { it.uploading }
+    val hasReadyAttachments = attachments.any { it.serverId != null }
+    val sendEnabled = !uploadingAny && (streaming || prompt.isNotBlank() || hasReadyAttachments)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom))
+            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 4.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(ThemeTokens.RadiusXl),
+            color = du.bgSurface,
+            border = BorderStroke(1.dp, if (focused) du.borderDefault else du.borderSubtle)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (attachments.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        attachments.forEach { att ->
+                            AttachmentPreviewCard(att = att, onRemove = { onRemoveAttachment(att.localId) })
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                ) {
+                    if (prompt.isEmpty()) {
+                        AnimatedContent(
+                            targetState = placeholderIdx,
+                            transitionSpec = {
+                                fadeIn(tween(320)) togetherWith fadeOut(tween(240))
+                            },
+                            label = "composerPlaceholder"
+                        ) { idx ->
+                            Text(
+                                text = RotatingComposerPrompts[idx],
+                                color = du.textDim,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    BasicTextField(
+                        value = prompt,
+                        onValueChange = onPromptChange,
+                        maxLines = 6,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
+                        cursorBrush = SolidColor(du.textPrimary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focused = it.isFocused }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+                        color = du.bgSurface,
+                        border = BorderStroke(1.dp, du.borderSubtle),
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                            .clickable(enabled = !streaming, onClick = onOpenAttachSheet)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AppIcons.Add,
+                                contentDescription = "Прикрепить",
+                                tint = du.textMuted,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ComposerModePill(
+                            label = "Агент",
+                            icon = AppIcons.Terminal,
+                            active = agentEnabled,
+                            onClick = onToggleAgent
+                        )
+                        ComposerModePill(
+                            label = "Анализ",
+                            icon = AppIcons.Think,
+                            active = thinkingEnabled,
+                            onClick = onToggleThinking
+                        )
+                        ComposerModePill(
+                            label = "Поиск",
+                            icon = AppIcons.Globe,
+                            active = searchEnabled,
+                            onClick = onToggleSearch
+                        )
+                        if (streaming && streamStageLabel.isNotBlank()) {
+                            Text(
+                                text = streamStageLabel,
+                                color = du.textMuted,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(start = 4.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                        color = du.bgCode,
+                        border = BorderStroke(1.dp, du.borderSubtle),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                            .clickable(enabled = !streaming, onClick = onOpenLiveVoice)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AppIcons.VoiceLive,
+                                contentDescription = "Голосовой режим",
+                                tint = if (streaming) du.textDim else du.textPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                            .background(du.textPrimary.copy(alpha = if (sendEnabled) 1f else 0.35f))
+                            .clickable(enabled = sendEnabled) {
+                                if (streaming) onStop() else onSend()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (streaming) AppIcons.Stop else AppIcons.Send,
+                            contentDescription = if (streaming) "Остановить" else "Отправить",
+                            tint = du.bgPage,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentPreviewCard(att: ChatAttachment, onRemove: () -> Unit) {
+    val du = MaterialTheme.deepUpgrade
+    val borderColor = when {
+        att.error != null -> du.accentDanger
+        else -> du.borderDefault
+    }
+    Box(modifier = Modifier.size(72.dp)) {
+        Surface(
+            shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+            color = du.bgCode,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (att.isImage && att.preview != null) {
+                    Image(
+                        bitmap = att.preview,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(ThemeTokens.RadiusLg))
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (att.isImage) AppIcons.Photo else AppIcons.Paperclip,
+                        contentDescription = null,
+                        tint = if (att.error != null) du.accentDanger else du.textMuted,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+
+                if (att.uploading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(du.bgPage.copy(alpha = 0.55f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = du.textPrimary
+                        )
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(4.dp)
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(du.bgPage.copy(alpha = 0.85f))
+                .clickable(onClick = onRemove),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = AppIcons.Close,
+                contentDescription = "Удалить",
+                tint = du.textPrimary,
+                modifier = Modifier.size(11.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AttachMenuBottomSheet(
+    onPickText: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onPickFile: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = du.bgSurface,
+        contentColor = du.textPrimary,
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(du.borderDefault)
+            )
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Прикрепить",
+                color = du.textPrimary,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AttachSheetTile(
+                    title = "Текст",
+                    icon = AppIcons.TextDoc,
+                    onClick = {
+                        onDismiss()
+                        onPickText()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                AttachSheetTile(
+                    title = "Фото",
+                    icon = AppIcons.Photo,
+                    onClick = {
+                        onDismiss()
+                        onPickPhoto()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                AttachSheetTile(
+                    title = "Файл",
+                    icon = AppIcons.Paperclip,
+                    onClick = {
+                        onDismiss()
+                        onPickFile()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachSheetTile(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val du = MaterialTheme.deepUpgrade
+    Surface(
+        modifier = modifier
+            .height(98.dp)
+            .clip(RoundedCornerShape(ThemeTokens.RadiusLg))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+        color = du.bgCode,
+        border = BorderStroke(1.dp, du.borderSubtle)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = du.textPrimary,
+                modifier = Modifier.size(26.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = title,
+                color = du.textBody,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+fun TextAttachmentModal(
+    onAttach: (fileName: String, content: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    var nameDraft by remember { mutableStateOf("snippet.txt") }
+    var contentDraft by remember { mutableStateOf("") }
+
+    DeepUpgradeModal(title = "Прикрепить текст", onDismiss = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+            color = du.bgCode,
+            border = BorderStroke(1.dp, du.borderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                if (nameDraft.isEmpty()) Text("Имя файла", color = du.textDim, style = MaterialTheme.typography.bodySmall)
+                BasicTextField(
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(color = du.textPrimary),
+                    cursorBrush = SolidColor(du.textPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        Surface(
+            shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+            color = du.bgCode,
+            border = BorderStroke(1.dp, du.borderSubtle),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp)
+        ) {
+            Box(modifier = Modifier.padding(12.dp)) {
+                if (contentDraft.isEmpty()) Text("Вставьте код, лог или длинный текст…", color = du.textDim, style = MaterialTheme.typography.bodySmall)
+                BasicTextField(
+                    value = contentDraft,
+                    onValueChange = { contentDraft = it },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(color = du.textPrimary),
+                    cursorBrush = SolidColor(du.textPrimary),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ModalGhostButton("Отмена", onClick = onDismiss)
+            Spacer(Modifier.width(6.dp))
+            ModalPrimaryPill("Прикрепить", enabled = contentDraft.isNotBlank()) {
+                onAttach(nameDraft, contentDraft)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposerModePill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    Surface(
+        shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+        color = if (active) du.accentSoft else du.bgSurface,
+        border = BorderStroke(1.dp, if (active) du.borderDefault else du.borderSubtle),
+        modifier = Modifier
+            .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (active) du.accentText else du.textMuted,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                color = if (active) du.accentText else du.textMuted,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeepUpgradeModal(
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(ThemeTokens.RadiusXl),
+            color = du.bgSurface,
+            border = BorderStroke(1.dp, du.borderDefault)
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = du.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModalPrimaryPill(
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+            .background(du.textPrimary.copy(alpha = if (enabled) 1f else 0.35f))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = du.bgPage,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun ModalGhostButton(
+    label: String,
+    color: androidx.compose.ui.graphics.Color? = null,
+    onClick: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = color ?: du.textMuted,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+fun ManualSessionDialog(
+    initialId: String,
+    onOpen: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    var draft by remember(initialId) { mutableStateOf(initialId) }
+    DeepUpgradeModal(title = "Открыть диалог по ID", onDismiss = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+            color = du.bgCode,
+            border = BorderStroke(1.dp, du.borderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                if (draft.isEmpty()) {
+                    Text("ID сессии", color = du.textDim, style = MaterialTheme.typography.bodyMedium)
+                }
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
+                    cursorBrush = SolidColor(du.textPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ModalGhostButton("Отмена", onClick = onDismiss)
+            Spacer(Modifier.width(6.dp))
+            ModalPrimaryPill("Открыть", enabled = draft.isNotBlank()) { onOpen(draft.trim()) }
+        }
+    }
+}
+
+@Composable
+fun EditMessageModal(
+    initialText: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    var draft by remember(initialText) { mutableStateOf(initialText) }
+    DeepUpgradeModal(title = "Изменить сообщение", onDismiss = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+            color = du.bgCode,
+            border = BorderStroke(1.dp, du.borderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            BasicTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                maxLines = 6,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
+                cursorBrush = SolidColor(du.textPrimary),
+                modifier = Modifier.fillMaxWidth().padding(12.dp)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ModalGhostButton("Отмена", onClick = onDismiss)
+            Spacer(Modifier.width(6.dp))
+            ModalPrimaryPill("Сохранить", enabled = draft.isNotBlank()) { onSave(draft.trim()) }
+        }
+    }
+}
+
+@Composable
+fun ConfirmDeleteAllDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    DeepUpgradeModal(title = "Удалить все диалоги", onDismiss = onDismiss) {
+        Text(
+            text = "Все сохранённые чаты в аккаунте будут удалены. Это действие нельзя отменить.",
+            color = du.textMuted,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ModalGhostButton("Отмена", onClick = onDismiss)
+            Spacer(Modifier.width(6.dp))
+            ModalGhostButton("Удалить все", color = du.accentDanger, onClick = onConfirm)
+        }
+    }
+}
+
+@Composable
+fun ToolApprovalDialog(
+    approval: PendingToolApproval,
+    onDecision: (ToolApprovalDecision) -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    DeepUpgradeModal(title = "Команда агента", onDismiss = { onDecision(ToolApprovalDecision.DENY) }) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = AppIcons.Terminal,
+                contentDescription = null,
+                tint = du.textMuted,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = approval.title,
+                color = du.textPrimary,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+            color = du.bgCode,
+            border = BorderStroke(1.dp, du.borderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = approval.detail.take(500),
+                color = du.textMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                modifier = Modifier.padding(10.dp)
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ModalGhostButton("Отклонить", color = du.accentDanger) {
+                onDecision(ToolApprovalDecision.DENY)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                ModalGhostButton("Всегда") {
+                    onDecision(ToolApprovalDecision.ALLOW_CHAT)
+                }
+                ModalPrimaryPill("Выполнить") {
+                    onDecision(ToolApprovalDecision.ALLOW_ONCE)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DeepUpgradeSettingsScreen(
+    initialAutoApprove: Boolean,
+    initialTimeoutSec: Int,
+    initialLanguage: String,
+    initialMemory: String,
+    initialPhotoPickerMode: String,
+    initialFilePickerMode: String,
+    initialCustomPickers: List<CustomPickerConfig>,
+    onSave: (
+        autoApprove: Boolean,
+        timeoutSec: Int,
+        language: String,
+        memory: String,
+        photoMode: String,
+        fileMode: String,
+        pickers: List<CustomPickerConfig>
+    ) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    var activeTab by remember { mutableIntStateOf(0) }
+    var autoApprove by remember(initialAutoApprove) { mutableStateOf(initialAutoApprove) }
+    var timeoutDraft by remember(initialTimeoutSec) { mutableStateOf(initialTimeoutSec.toString()) }
+
+    val presetLanguages = remember { listOf("", "Русский", "English") }
+    var customLangMode by remember(initialLanguage) {
+        mutableStateOf(initialLanguage.isNotBlank() && initialLanguage !in presetLanguages)
+    }
+    var languageDraft by remember(initialLanguage) { mutableStateOf(initialLanguage) }
+    var memoryDraft by remember(initialMemory) { mutableStateOf(initialMemory) }
+    var photoModeDraft by remember(initialPhotoPickerMode) { mutableStateOf(initialPhotoPickerMode) }
+    var fileModeDraft by remember(initialFilePickerMode) { mutableStateOf(initialFilePickerMode) }
+    var customPickersDraft by remember(initialCustomPickers) { mutableStateOf(initialCustomPickers) }
+    var addPickerForKind by remember { mutableStateOf<PickerTargetKind?>(null) }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = du.bgPage
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.ArrowBack,
+                        contentDescription = "Назад",
+                        tint = du.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = "Настройки",
+                    color = du.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                ModalPrimaryPill("Сохранить") {
+                    val parsedTimeout = (timeoutDraft.toIntOrNull() ?: initialTimeoutSec).coerceIn(5, 600)
+                    onSave(
+                        autoApprove,
+                        parsedTimeout,
+                        languageDraft,
+                        memoryDraft,
+                        photoModeDraft,
+                        fileModeDraft,
+                        customPickersDraft
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 12.dp)
+                    .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                    .background(du.bgCode)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                SettingsTabPill("Основное", selected = activeTab == 0, modifier = Modifier.weight(1f)) { activeTab = 0 }
+                SettingsTabPill("Память", selected = activeTab == 1, modifier = Modifier.weight(1f)) { activeTab = 1 }
+                SettingsTabPill("Выбор", selected = activeTab == 2, modifier = Modifier.weight(1f)) { activeTab = 2 }
+            }
+
+            HorizontalDivider(color = du.borderSubtle)
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                if (activeTab == 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Автоодобрение команд",
+                                color = du.textPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Выполнять shell и файловые команды агента без подтверждения",
+                                color = du.textMuted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = autoApprove,
+                            onCheckedChange = { autoApprove = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = du.bgPage,
+                                checkedTrackColor = du.textPrimary,
+                                uncheckedThumbColor = du.textMuted,
+                                uncheckedTrackColor = du.bgCode,
+                                uncheckedBorderColor = du.borderDefault
+                            )
+                        )
+                    }
+
+                    HorizontalDivider(color = du.borderSubtle)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Таймаут команд (сек)",
+                            color = du.textPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(15, 30, 60, 180, 300).forEach { sec ->
+                                val selected = timeoutDraft.toIntOrNull() == sec
+                                SettingsChoiceChip(
+                                    label = "${sec}с",
+                                    selected = selected,
+                                    onClick = { timeoutDraft = sec.toString() }
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                            color = du.bgCode,
+                            border = BorderStroke(1.dp, du.borderSubtle),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                BasicTextField(
+                                    value = timeoutDraft,
+                                    onValueChange = { raw ->
+                                        timeoutDraft = raw.filter { it.isDigit() }.take(3)
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
+                                    cursorBrush = SolidColor(du.textPrimary),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text("от 5 до 600 с", color = du.textDim, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = du.borderSubtle)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Язык ответа модели",
+                            color = du.textPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SettingsChoiceChip(
+                                label = "Как в запросе",
+                                selected = !customLangMode && languageDraft.isBlank(),
+                                onClick = {
+                                    customLangMode = false
+                                    languageDraft = ""
+                                }
+                            )
+                            SettingsChoiceChip(
+                                label = "Русский",
+                                selected = !customLangMode && languageDraft == "Русский",
+                                onClick = {
+                                    customLangMode = false
+                                    languageDraft = "Русский"
+                                }
+                            )
+                            SettingsChoiceChip(
+                                label = "English",
+                                selected = !customLangMode && languageDraft == "English",
+                                onClick = {
+                                    customLangMode = false
+                                    languageDraft = "English"
+                                }
+                            )
+                            SettingsChoiceChip(
+                                label = "Свой",
+                                selected = customLangMode,
+                                onClick = {
+                                    customLangMode = true
+                                    if (languageDraft in presetLanguages) languageDraft = ""
+                                }
+                            )
+                        }
+                        if (customLangMode) {
+                            Surface(
+                                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                                color = du.bgCode,
+                                border = BorderStroke(1.dp, du.borderSubtle),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                    if (languageDraft.isEmpty()) {
+                                        Text(
+                                            text = "Например: Українська, Deutsch, 日本語",
+                                            color = du.textDim,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = languageDraft,
+                                        onValueChange = { languageDraft = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
+                                        cursorBrush = SolidColor(du.textPrimary),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (activeTab == 1) {
+                    Text(
+                        text = "Факты, стек, стиль или любые правила — передаются модели в начале новых диалогов.",
+                        color = du.textMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                        color = du.bgCode,
+                        border = BorderStroke(1.dp, du.borderSubtle),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp)
+                    ) {
+                        Box(modifier = Modifier.padding(12.dp)) {
+                            if (memoryDraft.isEmpty()) {
+                                Text(
+                                    text = "Например: пиши кратко и без воды, код на Kotlin/Python, рабочий каталог /sdcard/Projects",
+                                    color = du.textDim,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            BasicTextField(
+                                value = memoryDraft,
+                                onValueChange = { memoryDraft = it },
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
+                                cursorBrush = SolidColor(du.textPrimary),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 216.dp)
+                            )
+                        }
+                    }
+                    if (memoryDraft.isNotEmpty()) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            ModalGhostButton("Очистить память", color = du.accentDanger) {
+                                memoryDraft = ""
+                            }
+                        }
+                    }
+                } else {
+                    PickerKindSection(
+                        title = "Выбиральщик фото",
+                        kind = PickerTargetKind.PHOTO,
+                        selectedMode = photoModeDraft,
+                        customPickers = customPickersDraft.filter { it.kind == PickerTargetKind.PHOTO },
+                        onSelectMode = { photoModeDraft = it },
+                        onDeleteCustom = { id ->
+                            customPickersDraft = customPickersDraft.filterNot { it.id == id }
+                            if (photoModeDraft == id) photoModeDraft = PickerModeIds.SYSTEM
+                        },
+                        onAddClick = { addPickerForKind = PickerTargetKind.PHOTO }
+                    )
+                    HorizontalDivider(color = du.borderSubtle)
+                    PickerKindSection(
+                        title = "Выбиральщик файлов",
+                        kind = PickerTargetKind.FILE,
+                        selectedMode = fileModeDraft,
+                        customPickers = customPickersDraft.filter { it.kind == PickerTargetKind.FILE },
+                        onSelectMode = { fileModeDraft = it },
+                        onDeleteCustom = { id ->
+                            customPickersDraft = customPickersDraft.filterNot { it.id == id }
+                            if (fileModeDraft == id) fileModeDraft = PickerModeIds.SYSTEM
+                        },
+                        onAddClick = { addPickerForKind = PickerTargetKind.FILE }
+                    )
+                }
+            }
+        }
+    }
+
+    addPickerForKind?.let { kind ->
+        AddCustomPickerModal(
+            kind = kind,
+            onAdd = { picker ->
+                customPickersDraft = customPickersDraft + picker
+                if (kind == PickerTargetKind.PHOTO) photoModeDraft = picker.id else fileModeDraft = picker.id
+                addPickerForKind = null
+            },
+            onDismiss = { addPickerForKind = null }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PickerKindSection(
+    title: String,
+    kind: PickerTargetKind,
+    selectedMode: String,
+    customPickers: List<CustomPickerConfig>,
+    onSelectMode: (String) -> Unit,
+    onDeleteCustom: (String) -> Unit,
+    onAddClick: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            color = du.textPrimary,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SettingsChoiceChip(
+                label = "Системный",
+                selected = selectedMode == PickerModeIds.SYSTEM,
+                onClick = { onSelectMode(PickerModeIds.SYSTEM) }
+            )
+            SettingsChoiceChip(
+                label = "Встроенный",
+                selected = selectedMode == PickerModeIds.BUILTIN,
+                onClick = { onSelectMode(PickerModeIds.BUILTIN) }
+            )
+            customPickers.forEach { picker ->
+                val selected = selectedMode == picker.id
+                Surface(
+                    shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+                    color = if (selected) du.accentSoft else du.bgCode,
+                    border = BorderStroke(1.dp, if (selected) du.borderDefault else du.borderSubtle),
+                    modifier = Modifier.clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clickable { onSelectMode(picker.id) }
+                            .padding(start = 10.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = picker.label,
+                            color = if (selected) du.textPrimary else du.textMuted,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Icon(
+                            imageVector = AppIcons.Close,
+                            contentDescription = "Удалить",
+                            tint = du.textDim,
+                            modifier = Modifier.size(12.dp).clickable { onDeleteCustom(picker.id) }
+                        )
+                    }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+                color = du.bgSurfaceSub,
+                border = BorderStroke(1.dp, du.borderSubtle),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                    .clickable(onClick = onAddClick)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(AppIcons.Add, contentDescription = null, tint = du.textBody, modifier = Modifier.size(12.dp))
+                    Text(
+                        text = if (kind == PickerTargetKind.PHOTO) "Добавить для фото" else "Добавить для файлов",
+                        color = du.textBody,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddCustomPickerModal(
+    kind: PickerTargetKind,
+    onAdd: (CustomPickerConfig) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    val context = LocalContext.current
+    val installed = remember(kind) { SystemPickerDiscovery.queryAvailablePickers(context, kind) }
+    var manualMode by remember { mutableStateOf(false) }
+    var labelDraft by remember { mutableStateOf("") }
+    var packageDraft by remember { mutableStateOf("") }
+    var actionDraft by remember {
+        mutableStateOf(
+            if (kind == PickerTargetKind.PHOTO) android.content.Intent.ACTION_PICK
+            else android.content.Intent.ACTION_GET_CONTENT
+        )
+    }
+
+    DeepUpgradeModal(
+        title = if (kind == PickerTargetKind.PHOTO) "Добавить пикер фото" else "Добавить пикер файлов",
+        onDismiss = onDismiss
+    ) {
+        if (!manualMode) {
+            Text(
+                text = "Выберите установленное приложение или задайте пакет вручную:",
+                color = du.textMuted,
+                style = MaterialTheme.typography.bodySmall
+            )
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 260.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (installed.isEmpty()) {
+                    item {
+                        Text(
+                            text = "Подходящих сторонних приложений не найдено",
+                            color = du.textDim,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
+                items(installed, key = { "${it.packageName}/${it.className}" }) { app ->
+                    Surface(
+                        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                        color = du.bgCode,
+                        border = BorderStroke(1.dp, du.borderSubtle),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                            .clickable {
+                                onAdd(
+                                    CustomPickerConfig(
+                                        id = SystemPickerDiscovery.newCustomId(),
+                                        kind = kind,
+                                        label = app.label,
+                                        packageName = app.packageName,
+                                        className = app.className,
+                                        action = app.action
+                                    )
+                                )
+                            }
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                            Text(
+                                text = app.label,
+                                color = du.textPrimary,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = app.packageName,
+                                color = du.textDim,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ModalGhostButton("Ввести вручную") { manualMode = true }
+                ModalGhostButton("Закрыть", onClick = onDismiss)
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                color = du.bgCode,
+                border = BorderStroke(1.dp, du.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    if (labelDraft.isEmpty()) Text("Название (например: Solid Explorer)", color = du.textDim, style = MaterialTheme.typography.bodySmall)
+                    BasicTextField(
+                        value = labelDraft,
+                        onValueChange = { labelDraft = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(color = du.textPrimary),
+                        cursorBrush = SolidColor(du.textPrimary),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                color = du.bgCode,
+                border = BorderStroke(1.dp, du.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    if (packageDraft.isEmpty()) Text("Package ID (например: pl.solidexplorer2)", color = du.textDim, style = MaterialTheme.typography.bodySmall)
+                    BasicTextField(
+                        value = packageDraft,
+                        onValueChange = { packageDraft = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(color = du.textPrimary),
+                        cursorBrush = SolidColor(du.textPrimary),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    "GET_CONTENT" to android.content.Intent.ACTION_GET_CONTENT,
+                    "OPEN_DOC" to android.content.Intent.ACTION_OPEN_DOCUMENT,
+                    "PICK" to android.content.Intent.ACTION_PICK
+                ).forEach { (title, act) ->
+                    SettingsChoiceChip(label = title, selected = actionDraft == act) {
+                        actionDraft = act
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ModalGhostButton("Назад") { manualMode = false }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ModalGhostButton("Отмена", onClick = onDismiss)
+                    ModalPrimaryPill(
+                        label = "Добавить",
+                        enabled = labelDraft.isNotBlank() && packageDraft.isNotBlank()
+                    ) {
+                        onAdd(
+                            CustomPickerConfig(
+                                id = SystemPickerDiscovery.newCustomId(),
+                                kind = kind,
+                                label = labelDraft.trim(),
+                                packageName = packageDraft.trim(),
+                                className = null,
+                                action = actionDraft
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsTabPill(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
+            .background(if (selected) du.bgSurfaceSub else du.bgCode)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) du.textPrimary else du.textMuted,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SettingsChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val du = MaterialTheme.deepUpgrade
+    Surface(
+        shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+        color = if (selected) du.accentSoft else du.bgCode,
+        border = BorderStroke(1.dp, if (selected) du.borderDefault else du.borderSubtle),
+        modifier = Modifier
+            .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) du.textPrimary else du.textMuted,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
+    }
+}

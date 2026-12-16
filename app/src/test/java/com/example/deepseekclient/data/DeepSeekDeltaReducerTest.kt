@@ -1,0 +1,137 @@
+﻿package com.example.deepseekclient.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DeepSeekDeltaReducerTest {
+    @Test fun appendsResponseAndThinkingTextIntoSeparateStreams() {
+        val reducer = DeepSeekDeltaReducer()
+        assertTrue(reducer.apply(delta("response/fragments", "APPEND", """[{"type":"RESPONSE","id":1,"content":"Hel"},{"type":"THINK","id":2,"content":"plan"}]""")))
+        assertTrue(reducer.apply(delta("response/fragments/0/content", "APPEND", "\"lo\"")))
+        assertTrue(reducer.apply(delta("response/fragments/1/content", "APPEND", "\"ning\"")))
+        val snapshot = reducer.snapshot()
+        assertEquals("Hello", snapshot.responseText)
+        assertEquals("planning", snapshot.thinkingText)
+        assertEquals(2, snapshot.fragmentCount)
+    }
+
+    @Test fun setReplacesExistingValuesAndSupportsNestedPaths() {
+        val reducer = DeepSeekDeltaReducer()
+        assertTrue(reducer.apply(delta("response/fragments", "APPEND", """[{"type":"RESPONSE","id":4,"content":"old"}]""")))
+        assertTrue(reducer.apply(delta("response/fragments/0/content", "SET", "\"replacement\"")))
+        assertEquals("replacement", reducer.snapshot().responseText)
+    }
+
+    @Test fun batchInheritsPathAndOperationLikeRecoveredDispatcher() {
+        val reducer = DeepSeekDeltaReducer()
+        assertTrue(reducer.apply(delta("response/fragments", "APPEND", """[{"type":"RESPONSE","id":1,"content":""}]""")))
+        val commands = JSONArray().put(JSONObject("""{"p":"0/content","o":"APPEND","v":"A"}""")).put(JSONObject("""{"v":"B"}"""))
+        assertTrue(reducer.apply(DeepSeekChatEvent.Delta("response/fragments", "BATCH", commands)))
+        assertEquals("AB", reducer.snapshot().responseText)
+    }
+
+    @Test fun rejectsUnknownOperationsAndInvalidPathsWithoutCrashing() {
+        val reducer = DeepSeekDeltaReducer()
+        assertFalse(reducer.apply(delta("response/fragments/0/content", "APPEND", "\"x\"")))
+        assertFalse(reducer.apply(delta("response/fragments", "MERGE", """[]""")))
+        assertEquals("", reducer.snapshot().responseText)
+    }
+
+    @Test fun appendsThroughNegativeIndexLikeServerDeltaPaths() {
+        val reducer = DeepSeekDeltaReducer()
+        assertTrue(reducer.apply(delta("response/fragments", "APPEND", """[{"type":"RESPONSE","id":1,"content":""}]""")))
+        assertTrue(reducer.apply(delta("response/fragments/-1/content", "APPEND", "\"При\"")))
+        assertTrue(reducer.apply(delta("response/fragments/-1/content", "APPEND", "\"вет\"")))
+        assertEquals("Привет", reducer.snapshot().responseText)
+        assertTrue(reducer.apply(delta("response/fragments/-1/content", "SET", "\"Готово\"")))
+        assertEquals("Готово", reducer.snapshot().responseText)
+    }
+
+    @Test fun replaysRealDeltaSequenceFromServer() {
+        val reducer = DeepSeekDeltaReducer()
+        val frames = listOf(
+            DeepSeekChatEvent.Delta("response", "BATCH", JSONArray().put(JSONObject("""{"p":"fragments","o":"APPEND","v":[{"id":1,"type":"RESPONSE","content":""}]}"""))),
+            DeepSeekChatEvent.Delta("response/fragments/-1/content", "APPEND", "hello"),
+            DeepSeekChatEvent.Delta("response/fragments/-1/content", "APPEND", " world"),
+            DeepSeekChatEvent.Delta("response/fragments", "APPEND", JSONArray().put(JSONObject("""{"id":2,"type":"RESPONSE","content":"!"}""")))
+        )
+        frames.forEach { assertTrue(reducer.apply(it)) }
+        assertEquals("hello world!", reducer.snapshot().responseText)
+    }
+
+    @Test fun extractsSearchQueriesAndResults() {
+        val reducer = DeepSeekDeltaReducer()
+        val searchFragment = """[{"type":"SEARCH","id":1,"queries":[{"query":"deepseek pow"}],"results":[{"title":"Spec","url":"https://example.com"}]}]"""
+        assertTrue(reducer.apply(delta("response/fragments", "APPEND", searchFragment)))
+        val snap = reducer.snapshot()
+        assertTrue(snap.searchSummary.contains("deepseek pow"))
+        assertTrue(snap.searchSummary.contains("https://example.com"))
+    }
+
+    @Test fun appliesRootSnapshotAndTopLevelPathInheritanceFromLiveStream() {
+        val reducer = DeepSeekDeltaReducer()
+        val frames = listOf(
+            DeepSeekChatEvent.Delta(
+                path = null,
+                operation = null,
+                value = JSONObject("""{"response":{"message_id":2,"parent_id":1,"status":"WIP","fragments":[{"id":1,"type":"RESPONSE","content":"При"}]}}""")
+            ),
+            DeepSeekChatEvent.Delta("response/fragments/-1/content", "APPEND", "вет"),
+            DeepSeekChatEvent.Delta(null, null, "!"),
+            DeepSeekChatEvent.Delta(null, null, " Ч"),
+            DeepSeekChatEvent.Delta(null, null, "ем"),
+            DeepSeekChatEvent.Delta(null, null, " могу"),
+            DeepSeekChatEvent.Delta(null, null, " помочь"),
+            DeepSeekChatEvent.Delta(null, null, "?"),
+            DeepSeekChatEvent.Delta("response/status", "SET", "FINISHED")
+        )
+        frames.forEach { assertTrue(reducer.apply(it)) }
+        assertEquals("Привет! Чем могу помочь?", reducer.snapshot().responseText)
+    }
+
+    @Test fun extractsTokenUsageAndBreakdownEvenAfterAppendInheritance() {
+        val reducer = DeepSeekDeltaReducer()
+        val usageBreakdownJson = """
+            {
+              "sections": [
+                {
+                  "items": [
+                    {"title": "Input", "quantity": "2,304 tokens"},
+                    {"title": "Output", "quantity": "44 tokens"}
+                  ]
+                }
+              ],
+              "footer": {
+                "progress": 0.3412
+              }
+            }
+        """.trimIndent()
+        val frames = listOf(
+            DeepSeekChatEvent.Delta(
+                path = null,
+                operation = null,
+                value = JSONObject("""{"response":{"message_id":2,"parent_id":1,"status":"WIP","fragments":[{"id":1,"type":"RESPONSE","content":"Hi"}]}}""")
+            ),
+            DeepSeekChatEvent.Delta("response/fragments/-1/content", "APPEND", " there"),
+            DeepSeekChatEvent.Delta("accumulated_token_usage", null, 3466),
+            DeepSeekChatEvent.Delta("usage_breakdown", null, JSONObject(usageBreakdownJson)),
+            DeepSeekChatEvent.Delta("response/status", null, "FINISHED")
+        )
+        frames.forEach { assertTrue(reducer.apply(it)) }
+        val snap = reducer.snapshot()
+        assertEquals("Hi there", snap.responseText)
+        assertEquals("FINISHED", snap.responseStatus)
+        assertEquals(3466L, snap.tokenStats.accumulatedTokens)
+        assertEquals(2304L, snap.tokenStats.inputTokens)
+        assertEquals(44L, snap.tokenStats.outputTokens)
+        assertEquals(0.3412f, snap.tokenStats.contextProgress ?: -1f, 0.0001f)
+    }
+
+    private fun delta(path: String, operation: String, jsonValue: String): DeepSeekChatEvent.Delta =
+        DeepSeekChatEvent.Delta(path, operation, JSONObject("""{"value":$jsonValue}""").get("value"))
+}
+

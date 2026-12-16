@@ -1,0 +1,98 @@
+{
+  "api": 1,
+  "id": "google_calendar",
+  "name": "Google Календарь",
+  "version": "1.2.0",
+  "description": "События и свободные слоты календаря Google.",
+  "category": "Календарь",
+  "recommended": true,
+  "base_url": "https://www.googleapis.com",
+  "auth": {
+    "type": "oauth2_pkce",
+    "header": "Authorization",
+    "prefix": "Bearer ",
+    "in": "header",
+    "scopes": ["https://www.googleapis.com/auth/calendar.readonly"]
+  },
+  "hosts": ["www.googleapis.com"],
+  "tools": [
+    {
+      "name": "list_events",
+      "title": "Список событий",
+      "description": "События за период с временем, местом и ссылкой.",
+      "risk": "read",
+      "params": {
+        "time_min": {"type": "string", "required": true, "description": "Начало периода в ISO 8601, например 2026-12-15T00:00:00Z"},
+        "time_max": {"type": "string", "required": true, "description": "Конец периода в ISO 8601"},
+        "limit": {"type": "integer", "required": false, "default": "20", "description": "Максимум событий"}
+      },
+      "request": {
+        "method": "GET",
+        "path": "/calendar/v3/calendars/primary/events",
+        "query": {
+          "timeMin": "{time_min}",
+          "timeMax": "{time_max}",
+          "singleEvents": "true",
+          "orderBy": "startTime",
+          "maxResults": "{limit}"
+        }
+      },
+      "response": {
+        "list_path": "items",
+        "fields": {
+          "summary": "summary",
+          "start": "start.dateTime",
+          "end": "end.dateTime",
+          "location": "location",
+          "url": "htmlLink"
+        },
+        "max_items": 30,
+        "max_chars": 6000
+      }
+    },
+    {
+      "name": "free_slots",
+      "title": "Свободные слоты",
+      "description": "Занятые интервалы основного календаря за период — по ним видно свободное время.",
+      "risk": "read",
+      "params": {
+        "time_min": {"type": "string", "required": true, "description": "Начало периода в ISO 8601"},
+        "time_max": {"type": "string", "required": true, "description": "Конец периода в ISO 8601"}
+      },
+      "request": {
+        "method": "POST",
+        "path": "/calendar/v3/freeBusy",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"timeMin\":\"{time_min}\",\"timeMax\":\"{time_max}\",\"items\":[{\"id\":\"primary\"}]}"
+      },
+      "response": {
+        "list_path": "calendars.primary.busy",
+        "fields": {"start": "start", "end": "end"},
+        "max_items": 40,
+        "max_chars": 5000
+      }
+    },
+    {
+      "name": "create_event",
+      "title": "Создать событие",
+      "description": "Создание события в основном календаре. Требует подтверждения.",
+      "risk": "write",
+      "params": {
+        "summary": {"type": "string", "required": true, "description": "Название события"},
+        "start": {"type": "string", "required": true, "description": "Начало в ISO 8601"},
+        "end": {"type": "string", "required": true, "description": "Конец в ISO 8601"},
+        "description": {"type": "string", "required": false, "default": "", "description": "Описание события"}
+      },
+      "request": {
+        "method": "POST",
+        "path": "/calendar/v3/calendars/primary/events",
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"summary\":\"{summary}\",\"description\":\"{description}\",\"start\":{\"dateTime\":\"{start}\"},\"end\":{\"dateTime\":\"{end}\"}}"
+      },
+      "response": {
+        "fields": {"id": "id", "status": "status", "url": "htmlLink"},
+        "max_chars": 3000
+      }
+    }
+  ]
+}

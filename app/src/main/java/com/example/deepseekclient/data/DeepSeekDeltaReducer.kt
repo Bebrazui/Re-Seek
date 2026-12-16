@@ -1,0 +1,272 @@
+﻿package com.example.deepseekclient.data
+
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/** Applies DeltaCommand values using the top-level and BATCH p/o inheritance recovered from j9d.s + aad.H. */
+class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
+    private val state = JSONObject(initialState.toString())
+    private var inheritedPath = ""
+    private var inheritedOperation = "SET"
+
+    @Synchronized
+    fun apply(delta: DeepSeekChatEvent.Delta): Boolean {
+        val path = delta.path ?: inheritedPath
+        val operation = when {
+            delta.operation != null -> delta.operation
+            delta.path != null -> "SET"
+            else -> inheritedOperation
+        }
+        inheritedPath = path
+        inheritedOperation = operation
+        return applyCommand(state, path, operation, delta.value)
+    }
+
+    @Synchronized
+    fun snapshot(): DeepSeekChatSnapshot {
+        val response = state.optJSONObject("response")
+        val fragments = response?.optJSONArray("fragments") ?: JSONArray()
+        val extracted = extractFragments(fragments)
+        val status = response?.optString("status")
+            ?.takeIf { it.isNotBlank() && it != "null" }
+        val stats = UsageBreakdownParser.extract(state, response)
+        return DeepSeekChatSnapshot(
+            responseText = extracted.responseText,
+            thinkingText = extracted.thinkingText,
+            searchSummary = extracted.searchSummary,
+            fragmentCount = fragments.length(),
+            rawState = JSONObject(state.toString()),
+            responseStatus = status,
+            tokenStats = stats
+        )
+    }
+
+    companion object {
+        fun newResponseState(): JSONObject = JSONObject().put("response", JSONObject().put("fragments", JSONArray()))
+
+        internal data class ExtractedFragments(
+            val responseText: String,
+            val thinkingText: String,
+            val searchSummary: String
+        )
+
+        internal fun extractFragments(fragments: JSONArray): ExtractedFragments {
+            val answer = StringBuilder()
+            val thinking = StringBuilder()
+            val search = StringBuilder()
+            for (index in 0 until fragments.length()) {
+                val fragment = fragments.optJSONObject(index) ?: continue
+                when (fragment.optString("type")) {
+                    "REQUEST", "RESPONSE", "TEMPLATE_RESPONSE" -> answer.append(fragment.optString("content"))
+                    "THINK" -> thinking.append(fragment.optString("content"))
+                    "SEARCH", "TOOL_SEARCH" -> appendSearchFragment(fragment, search)
+                }
+            }
+            return ExtractedFragments(answer.toString(), thinking.toString(), search.toString().trim())
+        }
+
+        private fun appendSearchFragment(fragment: JSONObject, out: StringBuilder) {
+            val queries = fragment.optJSONArray("queries")
+            if (queries != null && queries.length() > 0) {
+                for (i in 0 until queries.length()) {
+                    val item = queries.opt(i)
+                    val q = (item as? JSONObject)?.optString("query") ?: item?.toString().orEmpty()
+                    if (q.isNotBlank() && q != "null") out.append("Запрос: ").append(q).append('\n')
+                }
+            }
+            val results = fragment.optJSONArray("results")
+            if (results != null && results.length() > 0) {
+                for (i in 0 until results.length()) {
+                    val item = results.optJSONObject(i) ?: continue
+                    val title = item.optString("title").takeIf { it.isNotBlank() && it != "null" }
+                    val url = item.optString("url").takeIf { it.isNotBlank() && it != "null" }
+                    if (title != null || url != null) {
+                        out.append("• ").append(title ?: url)
+                        if (title != null && url != null) out.append(" — ").append(url)
+                        out.append('\n')
+                    }
+                }
+            }
+            val content = fragment.optString("content").takeIf { it.isNotBlank() && it != "null" }
+            if (content != null) out.append(content).append('\n')
+        }
+    }
+
+    private fun applyCommand(root: Any, rawPath: String, operation: String, value: Any): Boolean {
+        val segments = rawPath.split('/').filter(String::isNotEmpty)
+        if (segments.isEmpty()) {
+            return when (operation) {
+                "SET" -> {
+                    val source = value as? JSONObject ?: return false
+                    val dest = root as? JSONObject ?: return false
+                    val keys = source.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        dest.put(key, source.get(key))
+                    }
+                    true
+                }
+                "BATCH" -> {
+                    val commands = value as? JSONArray ?: return false
+                    applyBatch(root, commands)
+                }
+                else -> false
+            }
+        }
+        var target = root
+        for (segment in segments.dropLast(1)) target = childAt(target, segment) ?: return false
+        val leaf = segments.last()
+        return when (operation) {
+            "SET" -> setChild(target, leaf, value)
+            "APPEND" -> appendChild(target, leaf, value)
+            "BATCH" -> {
+                val batchTarget = childAt(target, leaf) ?: return false
+                val commands = value as? JSONArray ?: return false
+                applyBatch(batchTarget, commands)
+            }
+            else -> false
+        }
+    }
+
+    /** Missing p/o values inherit the previous command, exactly as the recovered dispatcher does. */
+    private fun applyBatch(target: Any, commands: JSONArray): Boolean {
+        var inheritedPath = ""
+        var inheritedOperation = "SET"
+        var allApplied = true
+        for (index in 0 until commands.length()) {
+            val command = commands.optJSONObject(index) ?: return false
+            val hasPath = command.has("p") && !command.isNull("p")
+            val hasOp = command.has("o") && !command.isNull("o")
+            if (hasPath) inheritedPath = command.getString("p")
+            inheritedOperation = when {
+                hasOp -> command.getString("o")
+                hasPath -> "SET"
+                else -> inheritedOperation
+            }
+            if (!command.has("v")) return false
+            if (!applyCommand(target, inheritedPath, inheritedOperation, command.get("v"))) allApplied = false
+        }
+        return allApplied
+    }
+
+    /**
+     * Mirrors `f12.b` in the APK: an array segment accepts `-size..size-1`, so `-1` addresses the
+     * last fragment while the server streams `response/fragments/-1/content`.
+     */
+    private fun childAt(parent: Any, key: String): Any? = when (parent) {
+        is JSONObject -> if (parent.has(key) && !parent.isNull(key)) parent.get(key) else null
+        is JSONArray -> parent.resolveIndex(key)?.let { index ->
+            if (!parent.isNull(index)) parent.get(index) else null
+        }
+        else -> null
+    }
+
+    private fun setChild(parent: Any, key: String, value: Any): Boolean {
+        return try {
+            when (parent) {
+                is JSONObject -> parent.put(key, value)
+                is JSONArray -> {
+                    val index = parent.resolveIndex(key) ?: return false
+                    parent.put(index, value)
+                }
+                else -> return false
+            }
+            true
+        } catch (_: JSONException) {
+            false
+        }
+    }
+
+    private fun JSONArray.resolveIndex(key: String): Int? {
+        val index = key.toIntOrNull() ?: return null
+        val resolved = if (index < 0) index + length() else index
+        return resolved.takeIf { it in 0 until length() }
+    }
+
+    private fun appendChild(parent: Any, key: String, value: Any): Boolean {
+        return try {
+            when (val current = childAt(parent, key)) {
+                is JSONArray -> {
+                    if (value is JSONArray) {
+                        for (index in 0 until value.length()) current.put(value.get(index))
+                    } else current.put(value)
+                }
+                is String -> {
+                    if (value !is String) return false
+                    setChild(parent, key, current + value)
+                }
+                else -> return false
+            }
+            true
+        } catch (_: JSONException) {
+            false
+        }
+    }
+
+}
+
+data class TokenUsageStats(
+    val accumulatedTokens: Long = 0L,
+    val inputTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val contextProgress: Float? = null
+)
+
+object UsageBreakdownParser {
+    fun extract(root: JSONObject, nestedResponse: JSONObject? = null): TokenUsageStats {
+        val accumulated = maxOf(
+            root.optLong("accumulated_token_usage", 0L),
+            nestedResponse?.optLong("accumulated_token_usage", 0L) ?: 0L
+        )
+        val breakdown = root.optJSONObject("usage_breakdown")
+            ?: nestedResponse?.optJSONObject("usage_breakdown")
+            ?: return TokenUsageStats(accumulatedTokens = accumulated)
+
+        var input = 0L
+        var output = 0L
+        val sections = breakdown.optJSONArray("sections")
+        if (sections != null) {
+            for (s in 0 until sections.length()) {
+                val items = sections.optJSONObject(s)?.optJSONArray("items") ?: continue
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    val title = item.optString("title")
+                    val rawQty = (item.opt("quantity") ?: item.opt("value"))?.toString().orEmpty()
+                    val qty = parseDigits(rawQty)
+                    when {
+                        title.equals("Input", ignoreCase = true) -> input = qty
+                        title.equals("Output", ignoreCase = true) -> output = qty
+                    }
+                }
+            }
+        }
+        val progress = breakdown.optJSONObject("footer")
+            ?.takeIf { it.has("progress") && !it.isNull("progress") }
+            ?.optDouble("progress", Double.NaN)
+            ?.takeIf { !it.isNaN() && it >= 0.0 }
+            ?.toFloat()
+
+        return TokenUsageStats(
+            accumulatedTokens = accumulated,
+            inputTokens = input,
+            outputTokens = output,
+            contextProgress = progress
+        )
+    }
+
+    private fun parseDigits(text: String): Long {
+        val digits = text.filter { it.isDigit() }
+        return digits.toLongOrNull() ?: 0L
+    }
+}
+
+data class DeepSeekChatSnapshot(
+    val responseText: String,
+    val thinkingText: String,
+    val fragmentCount: Int,
+    val rawState: JSONObject,
+    val searchSummary: String = "",
+    val responseStatus: String? = null,
+    val tokenStats: TokenUsageStats = TokenUsageStats()
+)

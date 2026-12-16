@@ -1,0 +1,693 @@
+package com.example.deepseekclient.ui
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun ChatScreen(
+    viewModel: ChatViewModel,
+    accountLabel: String?,
+    onLogout: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val density = LocalDensity.current
+    val du = MaterialTheme.deepUpgrade
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val listState = rememberLazyListState()
+    val touchController = remember { AsciiTouchController() }
+
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var showConnectorsPage by remember { mutableStateOf(false) }
+    var showManualIdDialog by remember { mutableStateOf(false) }
+    var showDeleteAllDialog by remember { mutableStateOf(false) }
+    var showAttachSheet by remember { mutableStateOf(false) }
+    var showTextAttachModal by remember { mutableStateOf(false) }
+    var editingMessage by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var inAppPickerKind by remember { mutableStateOf<PickerTargetKind?>(null) }
+
+    val pickSystemPhotos = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(10)
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.attachUris(uris)
+    }
+
+    val pickSystemFiles = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.attachUris(uris)
+    }
+
+    val pickCustomLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val data = result.data ?: return@rememberLauncherForActivityResult
+        val uris = buildList {
+            data.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let(::add)
+                }
+            }
+            if (isEmpty()) {
+                data.data?.let(::add)
+            }
+        }
+        if (uris.isNotEmpty()) viewModel.attachUris(uris)
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.startLiveMode()
+    }
+
+    fun openLiveVoice() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            viewModel.startLiveMode()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun launchPicker(kind: PickerTargetKind) {
+        val mode = if (kind == PickerTargetKind.PHOTO) viewModel.photoPickerMode else viewModel.filePickerMode
+        when (mode) {
+            PickerModeIds.BUILTIN -> inAppPickerKind = kind
+            PickerModeIds.SYSTEM -> {
+                if (kind == PickerTargetKind.PHOTO) {
+                    pickSystemPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                } else {
+                    pickSystemFiles.launch(arrayOf("*/*"))
+                }
+            }
+            else -> {
+                val custom = viewModel.customPickers.firstOrNull { it.id == mode }
+                if (custom == null) {
+                    inAppPickerKind = kind
+                } else {
+                    runCatching {
+                        pickCustomLauncher.launch(custom.buildIntent())
+                    }.onFailure {
+                        inAppPickerKind = kind
+                    }
+                }
+            }
+        }
+    }
+
+    var hasStoragePerm by remember { mutableStateOf(viewModel.hasAllFilesPermission()) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasStoragePerm = viewModel.hasAllFilesPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(viewModel.messages.size) {
+        if (viewModel.messages.isNotEmpty()) {
+            listState.scrollToItem(viewModel.messages.lastIndex)
+        }
+    }
+
+    LaunchedEffect(viewModel.streaming) {
+        if (viewModel.streaming) {
+            while (viewModel.streaming) {
+                if (viewModel.messages.isNotEmpty()) {
+                    listState.scrollToItem(viewModel.messages.lastIndex)
+                }
+                delay(90)
+            }
+            if (viewModel.messages.isNotEmpty()) {
+                listState.scrollToItem(viewModel.messages.lastIndex)
+            }
+        }
+    }
+
+    BackHandler(enabled = drawerState.isOpen && !showSettingsDialog) {
+        scope.launch { drawerState.close() }
+    }
+    BackHandler(enabled = showSettingsDialog) {
+        showSettingsDialog = false
+    }
+    BackHandler(enabled = showConnectorsPage) {
+        showConnectorsPage = false
+    }
+    BackHandler(enabled = viewModel.liveState.active) {
+        viewModel.stopLiveMode()
+    }
+
+    fun copyWholeConversation() {
+        if (viewModel.messages.isEmpty()) return
+        val text = viewModel.messages.joinToString("\n\n") { msg ->
+            val role = if (msg.fromUser) "Вы" else "DeepSeek"
+            "$role:\n${msg.text}"
+        }
+        clipboard.setText(AnnotatedString(text))
+    }
+
+    fun openStoragePermissionSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val uri = Uri.parse("package:${context.packageName}")
+            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(intent) }.onFailure {
+                val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+        gesturesEnabled = drawerState.isOpen || !imeVisible,
+        drawerContent = {
+            ChatDrawerContent(
+                sessions = viewModel.sessionList,
+                activeSessionId = viewModel.session?.id,
+                hasMore = viewModel.sessionsHasMore,
+                loading = viewModel.loadingSessions,
+                errorText = viewModel.sessionsError,
+                accountLabel = accountLabel,
+                isDarkTheme = viewModel.isDarkTheme,
+                onNewChat = {
+                    viewModel.startNewChat()
+                    scope.launch { drawerState.close() }
+                },
+                onSelectSession = { item ->
+                    scope.launch { drawerState.close() }
+                    viewModel.loadSessionHistory(item.id)
+                },
+                onDeleteSession = viewModel::deleteSession,
+                onLoadMore = { viewModel.loadSessionsPage(append = true) },
+                connectorsCount = viewModel.enabledConnectorIds.size,
+                onOpenConnectors = {
+                    scope.launch { drawerState.close() }
+                    viewModel.refreshConnectors()
+                    showConnectorsPage = true
+                },
+                onToggleTheme = viewModel::toggleTheme,
+                onOpenSettings = {
+                    scope.launch { drawerState.close() }
+                    showSettingsDialog = true
+                },
+                onLogout = {
+                    scope.launch { drawerState.close() }
+                    onLogout()
+                }
+            )
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(du.bgSidebar)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                IconButton(
+                    onClick = { scope.launch { drawerState.open() } },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Menu,
+                        contentDescription = "Меню чатов",
+                        tint = du.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Text(
+                    text = viewModel.session?.title ?: "Новый чат",
+                    color = du.textPrimary,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                if (viewModel.messages.isNotEmpty() || viewModel.streaming) {
+                    TopUsageBadge(usage = viewModel.liveMetrics)
+                }
+
+                Box {
+                    IconButton(
+                        onClick = { showMoreMenu = true },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.MoreDots,
+                            contentDescription = "Действия с чатом",
+                            tint = du.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false },
+                        containerColor = du.bgSurface
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Новый чат", color = du.textBody) },
+                            onClick = {
+                                showMoreMenu = false
+                                viewModel.startNewChat()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Обновить историю", color = du.textBody) },
+                            onClick = {
+                                showMoreMenu = false
+                                viewModel.loadSessionsPage(append = false)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Скопировать диалог", color = du.textBody) },
+                            enabled = viewModel.messages.isNotEmpty(),
+                            onClick = {
+                                showMoreMenu = false
+                                copyWholeConversation()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Настройки", color = du.textBody) },
+                            onClick = {
+                                showMoreMenu = false
+                                showSettingsDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Открыть по ID", color = du.textBody) },
+                            onClick = {
+                                showMoreMenu = false
+                                showManualIdDialog = true
+                            }
+                        )
+                        if (viewModel.sessionList.isNotEmpty()) {
+                            HorizontalDivider(color = du.borderSubtle)
+                            DropdownMenuItem(
+                                text = { Text("Удалить все диалоги", color = du.accentDanger) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showDeleteAllDialog = true
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                color = du.bgPage,
+                border = BorderStroke(1.dp, du.borderSubtle)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Final)
+                                    val change = event.changes.firstOrNull()
+                                    if (change != null && change.pressed) {
+                                        touchController.updateTouch(change.position.x, change.position.y, isDown = true)
+                                    } else if (touchController.pressed) {
+                                        touchController.updateTouch(-9999f, -9999f, isDown = false)
+                                    }
+                                }
+                            }
+                        }
+                ) {
+                    AsciiBackground(
+                        isEmpty = viewModel.messages.isEmpty(),
+                        rippleTrigger = viewModel.asciiRippleTrigger,
+                        touchController = touchController
+                    )
+
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        if (viewModel.agentEnabled && !hasStoragePerm) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                                color = du.bgSurface,
+                                border = BorderStroke(1.dp, du.accentWarn)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Для работы с /sdcard выдайте доступ к файлам",
+                                        color = du.textBody,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = ::openStoragePermissionSettings) {
+                                        Text("Выдать", color = du.accentWarn)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (viewModel.agentEnabled && viewModel.alpineBusy) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                                color = du.bgSurface,
+                                border = BorderStroke(1.dp, du.borderSubtle)
+                            ) {
+                                Text(
+                                    text = "Распаковка Alpine Linux proot…",
+                                    color = du.textMuted,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+
+                        viewModel.errorText?.let { msg ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                                color = du.bgSurface,
+                                border = BorderStroke(1.dp, du.accentDanger)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = msg,
+                                        color = du.accentDanger,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = viewModel::dismissError) {
+                                        Text("Скрыть", color = du.textBody)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (viewModel.messages.isEmpty()) {
+                            Box(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                EmptyChatStage(onSelectStarter = { starter ->
+                                    viewModel.prompt = starter
+                                    viewModel.triggerRipple()
+                                })
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                itemsIndexed(viewModel.messages) { index, message ->
+                                    MessageBubble(
+                                        message = message,
+                                        isStreaming = viewModel.streaming && index == viewModel.activeAssistantIndex,
+                                        onRegenerate = { viewModel.regenerateAt(index) },
+                                        onContinue = { viewModel.continueAt(index) },
+                                        onResume = if (index == viewModel.interruptedAssistantIndex && !viewModel.streaming) {
+                                            { viewModel.resumeAt(index) }
+                                        } else null,
+                                        onEdit = {
+                                            editingMessage = index to message.text
+                                        },
+                                        onFeedback = { type -> viewModel.sendFeedback(index, type) }
+                                    )
+                                }
+                            }
+                        }
+
+                        DeepUpgradeComposer(
+                            prompt = viewModel.prompt,
+                            onPromptChange = { viewModel.prompt = it },
+                            attachments = viewModel.attachments,
+                            onRemoveAttachment = viewModel::removeAttachment,
+                            onOpenAttachSheet = { showAttachSheet = true },
+                            thinkingEnabled = viewModel.thinkingEnabled,
+                            onToggleThinking = { viewModel.thinkingEnabled = !viewModel.thinkingEnabled },
+                            searchEnabled = viewModel.searchEnabled,
+                            onToggleSearch = { viewModel.searchEnabled = !viewModel.searchEnabled },
+                            agentEnabled = viewModel.agentEnabled,
+                            onToggleAgent = viewModel::toggleAgentMode,
+                            streaming = viewModel.streaming,
+                            streamStageLabel = viewModel.currentStreamStageLabel(),
+                            onOpenLiveVoice = ::openLiveVoice,
+                            onSend = viewModel::sendPrompt,
+                            onStop = viewModel::stopCurrentStream
+                        )
+                    }
+                }
+            }
+        }
+        }
+
+        val settingsEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+        AnimatedVisibility(
+            visible = showSettingsDialog,
+            enter = fadeIn(tween(220, easing = settingsEase)) +
+                slideInVertically(tween(260, easing = settingsEase)) { it / 10 },
+            exit = fadeOut(tween(180, easing = settingsEase)) +
+                slideOutVertically(tween(200, easing = settingsEase)) { it / 10 }
+        ) {
+            DeepUpgradeSettingsScreen(
+                initialAutoApprove = viewModel.autoApproveCommands,
+                initialTimeoutSec = viewModel.commandTimeoutSec,
+                initialLanguage = viewModel.responseLanguage,
+                initialMemory = viewModel.userMemory,
+                initialPhotoPickerMode = viewModel.photoPickerMode,
+                initialFilePickerMode = viewModel.filePickerMode,
+                initialCustomPickers = viewModel.customPickers,
+                onSave = { autoApprove, timeoutSec, language, memory, photoMode, fileMode, pickers ->
+                    viewModel.saveSettings(
+                        autoApprove = autoApprove,
+                        timeoutSec = timeoutSec,
+                        language = language,
+                        memory = memory,
+                        photoMode = photoMode,
+                        fileMode = fileMode,
+                        pickers = pickers
+                    )
+                    showSettingsDialog = false
+                },
+                onDismiss = { showSettingsDialog = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showConnectorsPage,
+            enter = fadeIn(tween(200, easing = settingsEase)) +
+                slideInVertically(tween(240, easing = settingsEase)) { it / 12 },
+            exit = fadeOut(tween(160, easing = settingsEase)) +
+                slideOutVertically(tween(200, easing = settingsEase)) { it / 12 }
+        ) {
+            ConnectorsScreen(
+                connectors = viewModel.connectors,
+                enabledIds = viewModel.enabledConnectorIds,
+                connectedIds = viewModel.connectedConnectorIds,
+                busyConnectorId = viewModel.connectorBusyId,
+                onToggle = viewModel::setConnectorEnabled,
+                onConnect = viewModel::connectConnector,
+                onDisconnect = viewModel::disconnectConnector,
+                onDismiss = { showConnectorsPage = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = viewModel.liveState.active,
+            enter = fadeIn(tween(200, easing = settingsEase)) +
+                slideInVertically(tween(240, easing = settingsEase)) { it / 12 },
+            exit = fadeOut(tween(160, easing = settingsEase)) +
+                slideOutVertically(tween(200, easing = settingsEase)) { it / 12 }
+        ) {
+            LiveVoiceScreen(
+                state = viewModel.liveState,
+                onToggleMute = viewModel::toggleLiveMute,
+                onSendNow = viewModel::commitLiveSpeechNow,
+                onInterrupt = viewModel::interruptLiveTurn,
+                onRetryListening = viewModel::retryLiveListening,
+                onClose = viewModel::stopLiveMode
+            )
+        }
+    }
+
+    viewModel.pendingApproval?.let { approval ->
+        ToolApprovalDialog(
+            approval = approval,
+            onDecision = viewModel::resolveToolApproval
+        )
+    }
+
+    editingMessage?.let { (idx, initialText) ->
+        EditMessageModal(
+            initialText = initialText,
+            onSave = { updated ->
+                editingMessage = null
+                viewModel.commitEdit(idx, updated)
+            },
+            onDismiss = { editingMessage = null }
+        )
+    }
+
+    if (showManualIdDialog) {
+        ManualSessionDialog(
+            initialId = viewModel.session?.id.orEmpty(),
+            onOpen = { id ->
+                showManualIdDialog = false
+                viewModel.loadSessionHistory(id)
+            },
+            onDismiss = { showManualIdDialog = false }
+        )
+    }
+
+    if (showAttachSheet) {
+        AttachMenuBottomSheet(
+            onPickText = { showTextAttachModal = true },
+            onPickPhoto = { launchPicker(PickerTargetKind.PHOTO) },
+            onPickFile = { launchPicker(PickerTargetKind.FILE) },
+            onDismiss = { showAttachSheet = false }
+        )
+    }
+
+    if (showTextAttachModal) {
+        TextAttachmentModal(
+            onAttach = { name, content ->
+                showTextAttachModal = false
+                viewModel.attachTextAsFile(name, content)
+            },
+            onDismiss = { showTextAttachModal = false }
+        )
+    }
+
+    inAppPickerKind?.let { kind ->
+        InAppFilePickerModal(
+            kind = kind,
+            hasStoragePermission = hasStoragePerm,
+            onRequestStoragePermission = ::openStoragePermissionSettings,
+            onSelectFiles = { files ->
+                inAppPickerKind = null
+                viewModel.attachHostFiles(files, isPhotoMode = (kind == PickerTargetKind.PHOTO))
+            },
+            onDismiss = { inAppPickerKind = null }
+        )
+    }
+
+    if (showDeleteAllDialog) {
+        ConfirmDeleteAllDialog(
+            onConfirm = {
+                showDeleteAllDialog = false
+                viewModel.deleteAllSessions()
+            },
+            onDismiss = { showDeleteAllDialog = false }
+        )
+    }
+}

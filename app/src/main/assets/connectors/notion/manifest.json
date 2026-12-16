@@ -1,0 +1,101 @@
+{
+  "api": 1,
+  "id": "notion",
+  "name": "Notion",
+  "version": "1.1.0",
+  "description": "Поиск и чтение страниц Notion, добавление блоков. Нужен internal integration token.",
+  "category": "Заметки",
+  "recommended": true,
+  "base_url": "https://api.notion.com",
+  "auth": {
+    "type": "bearer_paste",
+    "header": "Authorization",
+    "prefix": "Bearer ",
+    "in": "header",
+    "scopes": []
+  },
+  "hosts": ["api.notion.com"],
+  "tools": [
+    {
+      "name": "search",
+      "title": "Поиск страниц",
+      "description": "Поиск страниц и баз по заголовку.",
+      "risk": "read",
+      "params": {
+        "query": {"type": "string", "required": true, "description": "Текст запроса"},
+        "limit": {"type": "integer", "required": false, "default": "10", "description": "Максимум результатов"}
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/search",
+        "headers": {
+          "Content-Type": "application/json",
+          "Notion-Version": "2022-06-28"
+        },
+        "body": "{\"query\":\"{query}\",\"page_size\":{limit}}"
+      },
+      "response": {
+        "list_path": "results",
+        "fields": {
+          "id": "id",
+          "type": "object",
+          "title": "properties.title.title.0.plain_text",
+          "url": "url"
+        },
+        "max_items": 20,
+        "max_chars": 5000
+      }
+    },
+    {
+      "name": "read_page",
+      "title": "Чтение страницы",
+      "description": "Дочерние блоки страницы с типом и текстом.",
+      "risk": "read_sensitive",
+      "params": {
+        "page_id": {"type": "string", "required": true, "description": "id страницы из notion.search"},
+        "limit": {"type": "integer", "required": false, "default": "20", "description": "Максимум блоков"}
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v1/blocks/{page_id}/children",
+        "query": {"page_size": "{limit}"},
+        "headers": {
+          "Notion-Version": "2022-06-28"
+        }
+      },
+      "response": {
+        "list_path": "results",
+        "fields": {
+          "type": "type",
+          "text": "paragraph.rich_text.0.plain_text",
+          "id": "id"
+        },
+        "max_items": 30,
+        "max_chars": 8000
+      }
+    },
+    {
+      "name": "append_blocks",
+      "title": "Добавить блоки",
+      "description": "Добавление текстового блока в конец страницы. Требует подтверждения.",
+      "risk": "write",
+      "params": {
+        "page_id": {"type": "string", "required": true, "description": "id страницы"},
+        "text": {"type": "string", "required": true, "description": "Текст параграфа"}
+      },
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/blocks/{page_id}/children",
+        "headers": {
+          "Content-Type": "application/json",
+          "Notion-Version": "2022-06-28"
+        },
+        "body": "{\"children\":[{\"object\":\"block\",\"type\":\"paragraph\",\"paragraph\":{\"rich_text\":[{\"type\":\"text\",\"text\":{\"content\":\"{text}\"}}]}}]}"
+      },
+      "response": {
+        "fields": {"count": "results", "page": "id"},
+        "max_chars": 2000
+      }
+    }
+  ]
+}
