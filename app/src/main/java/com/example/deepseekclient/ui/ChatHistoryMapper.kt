@@ -7,7 +7,10 @@ import com.example.deepseekclient.data.DeepSeekToolParser
 private const val USER_REQUEST_MARKER = "\n\n[Запрос пользователя]\n"
 private val DIRECTIVE_PREFIXES = listOf(
     "[СИСТЕМНАЯ СРЕДА:",
+    "[КОННЕКТОРЫ]",
+    "[РАБОЧЕЕ ПРОСТРАНСТВО:",
     "[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ]",
+    "[АВТОПАМЯТЬ",
     "[НАСТРОЙКИ ОТВЕТА]"
 )
 private const val TOOL_OUTPUT_MARKER = "[TOOL OUTPUT]\n"

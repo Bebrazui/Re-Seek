@@ -29,10 +29,14 @@ import com.example.deepseekclient.data.DeepSeekToolParser
 import com.example.deepseekclient.data.DeepSeekVoiceProtocol
 import com.example.deepseekclient.data.LiveMicrophoneCapture
 import com.example.deepseekclient.data.LiveVadDetector
+import com.example.deepseekclient.data.MemoryFact
+import com.example.deepseekclient.data.MemoryWorkspaceSnapshot
 import com.example.deepseekclient.data.MessageFeedbackPayload
 import com.example.deepseekclient.data.StreamingPcmAudioPlayer
 import com.example.deepseekclient.data.TokenUsageStats
+import com.example.deepseekclient.data.Workspace
 import com.example.deepseekclient.data.connectors.ConnectorManifest
+import com.example.deepseekclient.data.sanitizeWorkspaceDirName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -84,7 +88,20 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private val connectorRepo = container.connectorRepo
     private val connectorSecrets = container.connectorSecrets
     private val connectorRuntime = container.connectorRuntime
+    private val memoryStore = container.memoryWorkspaceStore
     private val voiceRepo = container.voiceRepo
+
+    private var memorySnapshot by mutableStateOf(memoryStore.snapshot())
+    var autoMemoryEnabled by mutableStateOf(memorySnapshot.autoMemoryEnabled)
+        private set
+    var workspaces by mutableStateOf(memorySnapshot.workspaces)
+        private set
+    var activeWorkspaceId by mutableStateOf(memorySnapshot.activeWorkspaceId)
+        private set
+    var globalMemoryFacts by mutableStateOf(memorySnapshot.globalFacts)
+        private set
+    var sessionWorkspaceMap by mutableStateOf(memorySnapshot.sessionWorkspaceMap)
+        private set
 
     var connectors by mutableStateOf<List<ConnectorManifest>>(emptyList())
         private set
@@ -132,6 +149,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     var agentAutoApprove by mutableStateOf(container.uiPrefs.isAgentAutoApprove())
     var agentDirectiveSent by mutableStateOf(false)
         private set
+    private var connectorsDirectiveSent = false
     private var contextHeaderSent = false
 
     var streaming by mutableStateOf(false)
@@ -278,6 +296,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             // Директива отправляется один раз за чат: после изменения набора
             // коннекторов следующий запрос должен получить обновлённый список.
             agentDirectiveSent = false
+            connectorsDirectiveSent = false
         }
     }
 
@@ -296,6 +315,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }
             connectorBusyId = null
             agentDirectiveSent = false
+            connectorsDirectiveSent = false
         }
     }
 
@@ -313,7 +333,63 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }
             connectorBusyId = null
             agentDirectiveSent = false
+            connectorsDirectiveSent = false
         }
+    }
+
+    private fun syncMemorySnapshot(snap: MemoryWorkspaceSnapshot) {
+        memorySnapshot = snap
+        autoMemoryEnabled = snap.autoMemoryEnabled
+        workspaces = snap.workspaces
+        activeWorkspaceId = snap.activeWorkspaceId
+        globalMemoryFacts = snap.globalFacts
+        sessionWorkspaceMap = snap.sessionWorkspaceMap
+    }
+
+    fun activeWorkspace(): Workspace? =
+        activeWorkspaceId?.let { id -> workspaces.firstOrNull { it.id == id } }
+
+    fun activeAutoMemoryFacts(): List<MemoryFact> =
+        activeWorkspace()?.memoryFacts ?: globalMemoryFacts
+
+    fun selectWorkspace(workspaceId: String?) {
+        if (activeWorkspaceId == workspaceId) return
+        syncMemorySnapshot(memoryStore.setActiveWorkspace(workspaceId))
+        if (session != null) {
+            startNewChat()
+        } else {
+            agentDirectiveSent = false
+            connectorsDirectiveSent = false
+            contextHeaderSent = false
+        }
+    }
+
+    fun saveWorkspace(id: String?, name: String, instructions: String) {
+        val (_, saved) = memoryStore.createOrUpdateWorkspace(id, name, instructions)
+        syncMemorySnapshot(memoryStore.setActiveWorkspace(saved.id))
+        agentDirectiveSent = false
+        connectorsDirectiveSent = false
+        contextHeaderSent = false
+    }
+
+    fun deleteWorkspace(workspaceId: String) {
+        val wasActive = activeWorkspaceId == workspaceId
+        syncMemorySnapshot(memoryStore.deleteWorkspace(workspaceId))
+        if (wasActive && session != null) {
+            startNewChat()
+        } else {
+            agentDirectiveSent = false
+            connectorsDirectiveSent = false
+            contextHeaderSent = false
+        }
+    }
+
+    fun deleteMemoryFact(factId: String, workspaceId: String? = activeWorkspaceId) {
+        syncMemorySnapshot(memoryStore.deleteFactById(workspaceId, factId))
+    }
+
+    fun clearAutoMemoryFacts(workspaceId: String? = activeWorkspaceId) {
+        syncMemorySnapshot(memoryStore.clearFacts(workspaceId))
     }
 
     fun toggleTheme() {
@@ -327,6 +403,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         timeoutSec: Int,
         language: String,
         memory: String,
+        autoMemory: Boolean,
         photoMode: String,
         fileMode: String,
         pickers: List<CustomPickerConfig>,
@@ -352,6 +429,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         container.uiPrefs.setFilePickerMode(fileMode)
         container.uiPrefs.setCustomPickers(pickers)
         container.uiPrefs.setUiScale(clampedScale)
+        if (memorySnapshot.autoMemoryEnabled != autoMemory) {
+            syncMemorySnapshot(memoryStore.setAutoMemoryEnabled(autoMemory))
+            agentDirectiveSent = false
+            connectorsDirectiveSent = false
+            contextHeaderSent = false
+        }
     }
 
     private data class StagedAttachment(val alpinePath: String, val file: File)
@@ -666,6 +749,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 if (!append) sessionList.clear()
                 sessionList.addAll(page.sessions)
+                val activeSession = session
+                if (!append && activeSession != null) {
+                    val idx = sessionList.indexOfFirst { it.id == activeSession.id }
+                    if (idx < 0) {
+                        sessionList.add(0, activeSession)
+                    } else if (sessionList[idx].title == null && activeSession.title != null) {
+                        sessionList[idx] = sessionList[idx].copy(title = activeSession.title)
+                    }
+                }
                 sessionsHasMore = page.hasMore
                 sessionsLoadedOnce = true
             } catch (e: Exception) {
@@ -681,6 +773,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             runCatching {
                 if (chatRepo.deleteSession(item.id)) {
                     sessionList.removeAll { it.id == item.id }
+                    syncMemorySnapshot(memoryStore.assignSessionToWorkspace(item.id, null))
                     if (session?.id == item.id) startNewChat()
                 }
             }.onFailure { e ->
@@ -712,6 +805,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         errorText = null
         agentAutoApprove = autoApproveCommands
         agentDirectiveSent = false
+        connectorsDirectiveSent = false
         contextHeaderSent = false
         liveDirectiveSent = false
         resetTokenTracking()
@@ -727,9 +821,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         stopUsageTicker()
         resetTokenTracking()
         agentDirectiveSent = false
+        connectorsDirectiveSent = false
         contextHeaderSent = true
         liveDirectiveSent = false
         agentAutoApprove = autoApproveCommands
+        val mappedWsId = memorySnapshot.sessionWorkspaceMap[id]
+        if (mappedWsId != activeWorkspaceId) {
+            syncMemorySnapshot(memoryStore.setActiveWorkspace(mappedWsId))
+        }
         viewModelScope.launch { chatRepo.prewarmProof() }
         viewModelScope.launch {
             errorText = null
@@ -781,7 +880,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             )
         )
 
-        if (!agentEnabled) {
+        val hasActiveConnectors = enabledConnectorIds.isNotEmpty() && connectorToolNames.isNotEmpty()
+        val hasWorkspace = activeWorkspace() != null
+        if (!agentEnabled && !hasActiveConnectors && !autoMemoryEnabled && !hasWorkspace) {
             val assistantIdx = messages.size
             messages.add(ChatMessage(text = "", fromUser = false))
             val outgoingPrompt = buildStandardOutgoingPrompt(effectivePrompt)
@@ -803,7 +904,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             initialUserText = effectivePrompt,
             refFileIds = readyIds,
             firstUserIdx = userIdx,
-            attachments = readyAttachments
+            attachments = readyAttachments,
+            withShellAgent = agentEnabled
         )
     }
 
@@ -842,42 +944,76 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         initialUserText: String,
         refFileIds: List<String>,
         firstUserIdx: Int,
-        attachments: List<ChatAttachment> = emptyList()
+        attachments: List<ChatAttachment> = emptyList(),
+        withShellAgent: Boolean = true
     ) {
         activeJob?.cancel()
         streaming = true
         errorText = null
-        streamStageOverride = "Подготовка Alpine…"
+        streamStageOverride = if (withShellAgent) "Подготовка Alpine…" else ""
         interruptedAssistantIndex = null
         startUsageTicker()
 
         activeJob = viewModelScope.launch {
             try {
-                alpineRuntime.ensureReady().getOrThrow()
-                alpineReady = true
+                val activeWs = activeWorkspace()
+                val activeFacts = activeAutoMemoryFacts()
+                if (withShellAgent) {
+                    alpineRuntime.ensureReady().getOrThrow()
+                    if (activeWs != null) {
+                        withContext(Dispatchers.IO) {
+                            File(
+                                File(appContext.filesDir, "workspaces"),
+                                sanitizeWorkspaceDirName(activeWs.id)
+                            ).mkdirs()
+                        }
+                    }
+                    alpineReady = true
+                }
 
                 val currentSession = ensureActiveSession()
-                val connectorsBlock = if (!agentDirectiveSent) {
+                val needDirective = if (withShellAgent) !agentDirectiveSent else !connectorsDirectiveSent
+                val connectorsBlock = if (needDirective) {
                     withContext(Dispatchers.IO) {
-                        connectorRepo.describeForModel(connectedConnectorIds)
+                        connectorRepo.describeForModel(connectedConnectorIds, includeLocalPaths = withShellAgent)
                     }
                 } else {
                     ""
                 }
-                val attachmentsNote = buildAttachmentsNote(attachments)
+                val attachmentsNote = if (withShellAgent) buildAttachmentsNote(attachments) else ""
                 var outgoing = buildString {
-                    if (!agentDirectiveSent) {
+                    if (withShellAgent && !agentDirectiveSent) {
                         append(
                             toolExecutor.buildDirective(
                                 hasStoragePermission = hasAllFilesPermission(),
                                 defaultTimeoutSec = commandTimeoutSec,
                                 userMemory = userMemory,
                                 responseLanguage = responseLanguage,
-                                connectorsBlock = connectorsBlock
+                                connectorsBlock = connectorsBlock,
+                                workspace = activeWs,
+                                autoMemoryFacts = activeFacts,
+                                autoMemoryEnabled = autoMemoryEnabled
                             )
                         )
                         append("\n\n[Запрос пользователя]\n")
                         agentDirectiveSent = true
+                        connectorsDirectiveSent = true
+                        contextHeaderSent = true
+                    } else if (!withShellAgent && !connectorsDirectiveSent) {
+                        val header = toolExecutor.buildConnectorsOnlyDirective(
+                            userMemory = userMemory,
+                            responseLanguage = responseLanguage,
+                            connectorsBlock = connectorsBlock,
+                            includeContextHeader = !contextHeaderSent,
+                            workspace = activeWs,
+                            autoMemoryFacts = activeFacts,
+                            autoMemoryEnabled = autoMemoryEnabled
+                        )
+                        if (header.isNotBlank()) {
+                            append(header)
+                            append("\n\n[Запрос пользователя]\n")
+                        }
+                        connectorsDirectiveSent = true
                         contextHeaderSent = true
                     }
                     if (attachmentsNote.isNotBlank()) {
@@ -885,6 +1021,16 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         append("\n\n")
                     }
                     append(initialUserText)
+                }
+                val baseTools = if (withShellAgent) {
+                    DeepSeekToolParser.ALLOWED_TOOLS + connectorToolNames
+                } else {
+                    connectorToolNames
+                }
+                val allowedTools = if (autoMemoryEnabled) {
+                    baseTools + DeepSeekToolParser.MEMORY_TOOLS
+                } else {
+                    baseTools
                 }
 
                 for (step in 0 until MAX_AGENT_STEPS) {
@@ -922,7 +1068,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
                     val parsedCalls = DeepSeekToolParser.extractToolCalls(
                         rawResponse,
-                        DeepSeekToolParser.ALLOWED_TOOLS + connectorToolNames
+                        allowedTools
                     )
                     if (parsedCalls.isEmpty()) break
 
@@ -973,6 +1119,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         streamStageOverride = "Выполняет ${call.tool}…"
 
                         val result = toolExecutor.execute(call.tool, call.args, defaultTimeoutSec = commandTimeoutSec)
+                        if (call.tool in DeepSeekToolParser.MEMORY_TOOLS) {
+                            syncMemorySnapshot(memoryStore.snapshot())
+                        }
                         eventsList[runningIdx] = AgentToolEvent(
                             tool = result.tool,
                             title = result.title,
@@ -985,7 +1134,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         outputs += result.outputForModel
                     }
 
-                    if (outputs.isEmpty()) break
+                    val onlyMemoryCalls = parsedCalls.all { it.tool in DeepSeekToolParser.MEMORY_TOOLS }
+                    val hasVisibleAnswer = messages.getOrNull(assistantIdx)?.text?.isNotBlank() == true
+                    if (outputs.isEmpty() || (onlyMemoryCalls && hasVisibleAnswer)) break
                     val nextStep = step + 2
                     val note = if (nextStep >= MAX_AGENT_STEPS) {
                         "[шаг $nextStep/$MAX_AGENT_STEPS — последний шаг, подведи итог для пользователя без вызова инструментов]"
@@ -1148,7 +1299,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private suspend fun ensureActiveSession(): ChatSession {
-        session?.let { return it }
+        session?.let { existing ->
+            val wsId = activeWorkspaceId
+            if (wsId != null && memorySnapshot.sessionWorkspaceMap[existing.id] == null) {
+                syncMemorySnapshot(memoryStore.assignSessionToWorkspace(existing.id, wsId))
+            }
+            return existing
+        }
         val cached = prefetchedSession
         val fresh = cached != null &&
             (android.os.SystemClock.elapsedRealtime() - prefetchedSessionAtMs) < SESSION_PREFETCH_TTL_MS
@@ -1158,6 +1315,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             session = cached
             if (sessionList.none { it.id == cached.id }) {
                 sessionList.add(0, cached)
+            }
+            activeWorkspaceId?.let { wsId ->
+                syncMemorySnapshot(memoryStore.assignSessionToWorkspace(cached.id, wsId))
             }
             return cached
         }
@@ -1173,6 +1333,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 if (sessionList.none { it.id == awaited.id }) {
                     sessionList.add(0, awaited)
                 }
+                activeWorkspaceId?.let { wsId ->
+                    syncMemorySnapshot(memoryStore.assignSessionToWorkspace(awaited.id, wsId))
+                }
                 return awaited
             }
         }
@@ -1180,6 +1343,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             session = created
             if (sessionList.none { it.id == created.id }) {
                 sessionList.add(0, created)
+            }
+            activeWorkspaceId?.let { wsId ->
+                syncMemorySnapshot(memoryStore.assignSessionToWorkspace(created.id, wsId))
             }
         }
     }
@@ -1256,17 +1422,28 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 if (streamStartedAtMs == 0L && (snapshot.responseText.isNotEmpty() || snapshot.thinkingText.isNotEmpty())) {
                     streamStartedAtMs = System.currentTimeMillis()
                 }
-                val visible = if (stripAgentMarkup) {
+                val visible = if (stripAgentMarkup && mightContainAgentMarkup(snapshot.responseText)) {
                     DeepSeekToolParser.stripMarkup(snapshot.responseText, isStreaming = true)
                 } else {
                     snapshot.responseText
                 }
-                messages[assistantIndex] = current.copy(
-                    text = if (baseText.isBlank()) visible else baseText + visible,
-                    thinking = snapshot.thinkingText.ifBlank { current.thinking },
-                    searchSummary = snapshot.searchSummary.ifBlank { current.searchSummary },
-                    status = snapshot.responseStatus ?: current.status
-                )
+                val nextText = if (baseText.isBlank()) visible else baseText + visible
+                val nextThinking = snapshot.thinkingText.ifBlank { current.thinking }
+                val nextSearch = snapshot.searchSummary.ifBlank { current.searchSummary }
+                val nextStatus = snapshot.responseStatus ?: current.status
+                if (
+                    nextText != current.text ||
+                    nextThinking != current.thinking ||
+                    nextSearch != current.searchSummary ||
+                    nextStatus != current.status
+                ) {
+                    messages[assistantIndex] = current.copy(
+                        text = nextText,
+                        thinking = nextThinking,
+                        searchSummary = nextSearch,
+                        status = nextStatus
+                    )
+                }
                 applyServerTokenStats(
                     stats = snapshot.tokenStats,
                     generatedChars = snapshot.responseText.length + snapshot.thinkingText.length
@@ -1303,6 +1480,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             else -> Unit
         }
     }
+
+    private fun mightContainAgentMarkup(text: String): Boolean =
+        text.contains("```") || text.contains('<') || text.endsWith('`')
 
     private fun startUsageTicker() {
         usageTickerJob?.cancel()
@@ -1548,6 +1728,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             activeAsrSession?.let { finishedAsr ->
                                 activeAsrSession = null
                                 launchLiveTurnFromAsr(finishedAsr)
+                            }
+                        }
+                        LiveVadDetector.Event.SPEECH_ABORTED -> {
+                            activeAsrSession?.let { abortedAsr ->
+                                activeAsrSession = null
+                                abortedAsr.cancel()
+                            }
+                            if (!liveTurnRunning.get() && liveState.userTranscript.isNotEmpty()) {
+                                liveState = liveState.copy(userTranscript = "")
                             }
                         }
                         LiveVadDetector.Event.NONE, LiveVadDetector.Event.BARGE_IN -> {

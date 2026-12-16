@@ -61,6 +61,7 @@ private sealed interface MdBlock {
 @Composable
 fun MarkdownContent(
     text: String,
+    isStreaming: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val du = MaterialTheme.deepUpgrade
@@ -166,7 +167,17 @@ fun MarkdownContent(
                     HorizontalDivider(color = du.borderSubtle, modifier = Modifier.padding(vertical = 2.dp))
                 }
                 is MdBlock.CodeBlock -> {
-                    MarkdownCodeBlock(lang = block.lang, code = block.code)
+                    val artifactKind = ArtifactDetector.detect(block.lang, block.code)
+                    if (artifactKind != null) {
+                        ArtifactCodeBlock(
+                            kind = artifactKind,
+                            lang = block.lang,
+                            code = block.code,
+                            isStreaming = isStreaming
+                        )
+                    } else {
+                        MarkdownCodeBlock(lang = block.lang, code = block.code)
+                    }
                 }
                 is MdBlock.Table -> {
                     MarkdownTable(headers = block.headers, rows = block.rows)

@@ -45,6 +45,7 @@ object DeepSeekToolParser {
     private val DSML_STRAY_TAG_RE = Regex("</?\\|DSML\\|\\|[^>]*>", RegexOption.IGNORE_CASE)
 
     val ALLOWED_TOOLS = setOf("shell", "sh", "bash", "exec", "read", "write", "edit")
+    val MEMORY_TOOLS = setOf("memory.save", "memory.forget")
 
     fun normalize(raw: String): String =
         INVISIBLE_RE.replace(raw, "").replace(DSML_HEAD_RE) { "<${it.groupValues[1]}|DSML||" }
@@ -188,41 +189,54 @@ object DeepSeekToolParser {
 
     private fun canonicalTool(raw: String): String = when (raw.trim().lowercase()) {
         "sh", "bash", "exec", "terminal" -> "shell"
+        "memory_save" -> "memory.save"
+        "memory_forget", "memory_delete" -> "memory.forget"
         else -> raw.trim().lowercase()
     }
 }
 
 class AgentToolExecutor(
     private val runtime: AlpineShellRuntime,
-    private val connectors: ConnectorRuntime? = null
+    private val connectors: ConnectorRuntime? = null,
+    private val memoryStore: MemoryWorkspaceStore? = null
 ) {
     fun buildDirective(
         hasStoragePermission: Boolean,
         defaultTimeoutSec: Int = 30,
         userMemory: String = "",
         responseLanguage: String = "",
-        connectorsBlock: String = ""
+        connectorsBlock: String = "",
+        workspace: Workspace? = null,
+        autoMemoryFacts: List<MemoryFact> = emptyList(),
+        autoMemoryEnabled: Boolean = false
     ): String {
         val sdcardNote = if (hasStoragePermission) {
             "/sdcard доступен полностью на чтение и запись."
         } else {
             "Доступ ко всем файлам /sdcard ещё не выдан пользователем — доступны /root и /app_files, а для /sdcard сообщи об отсутствии разрешения."
         }
-        val memBlock = userMemory.trim().takeIf { it.isNotEmpty() }
-            ?.let { "\n\n[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ]\n$it" }
-            .orEmpty()
+        val contextSection = buildSharedContextSection(
+            userMemory = userMemory,
+            responseLanguage = "",
+            workspace = workspace,
+            autoMemoryFacts = autoMemoryFacts,
+            autoMemoryEnabled = autoMemoryEnabled,
+            includeWorkspaceDir = true
+        )
+        val memBlock = if (contextSection.isBlank()) "" else "\n\n$contextSection"
         val langRule = responseLanguage.trim().takeIf { it.isNotEmpty() }
             ?.let { "Отвечай строго на языке «$it»." }
             ?: "Отвечай на языке пользователя."
+        val defaultCwd = workspace?.alpineDir ?: "/root"
 
         return """
             |[СИСТЕМНАЯ СРЕДА: МОБИЛЬНЫЙ АГЕНТ В ALPINE LINUX PROOT]
             |У тебя есть shell в минималистичном Alpine Linux (aarch64, busybox ash/sh, apk) внутри Android.
-            |- Корневая ФС Alpine: `/` (домашняя `/root`), общие файлы устройства смонтированы в `/sdcard`, каталог приложения в `/app_files`.
+            |- Корневая ФС Alpine: `/` (домашняя `/root`, рабочий каталог `$defaultCwd`), общие файлы устройства смонтированы в `/sdcard`, каталог приложения в `/app_files`.
             |- $sdcardNote$memBlock
             |
             |ИНСТРУМЕНТЫ (используй блоки ```json:tool ... ``` или нативный DSML; за ход можно несколько):
-            |- shell: {"tool":"shell","command":"...","cwd":"/root","timeout_s":$defaultTimeoutSec} — выполнить команду в Alpine sh через proot (`ls`, `find`, `apk add ...`, `python3`, скрипты, работа с `/sdcard`).
+            |- shell: {"tool":"shell","command":"...","cwd":"$defaultCwd","timeout_s":$defaultTimeoutSec} — выполнить команду в Alpine sh через proot (`ls`, `find`, `apk add ...`, `python3`, скрипты, работа с `/sdcard`).
             |- read: {"tool":"read","path":"/sdcard/...","offset":1,"limit":120} — прочитать файл с нумерацией строк.
             |- write: {"tool":"write","path":"/sdcard/...","content":"..."} — создать или перезаписать файл.
             |- edit: {"tool":"edit","path":"/sdcard/...","old_str":"...","new_str":"..."} — точечная замена фрагмента текста.
@@ -238,7 +252,82 @@ class AgentToolExecutor(
         }
     }
 
+    fun buildConnectorsOnlyDirective(
+        userMemory: String = "",
+        responseLanguage: String = "",
+        connectorsBlock: String = "",
+        includeContextHeader: Boolean = true,
+        workspace: Workspace? = null,
+        autoMemoryFacts: List<MemoryFact> = emptyList(),
+        autoMemoryEnabled: Boolean = false
+    ): String {
+        val parts = mutableListOf<String>()
+        if (includeContextHeader) {
+            val shared = buildSharedContextSection(
+                userMemory = userMemory,
+                responseLanguage = responseLanguage,
+                workspace = workspace,
+                autoMemoryFacts = autoMemoryFacts,
+                autoMemoryEnabled = autoMemoryEnabled,
+                includeWorkspaceDir = false
+            )
+            if (shared.isNotBlank()) parts += shared
+        }
+        if (connectorsBlock.isNotBlank()) {
+            parts += connectorsBlock
+        }
+        return parts.joinToString("\n\n")
+    }
+
+    private fun buildSharedContextSection(
+        userMemory: String,
+        responseLanguage: String,
+        workspace: Workspace?,
+        autoMemoryFacts: List<MemoryFact>,
+        autoMemoryEnabled: Boolean,
+        includeWorkspaceDir: Boolean
+    ): String {
+        val parts = mutableListOf<String>()
+        if (workspace != null) {
+            parts += buildString {
+                append("[РАБОЧЕЕ ПРОСТРАНСТВО: ${workspace.name}]")
+                if (includeWorkspaceDir) {
+                    append("\nКаталог проекта: ${workspace.alpineDir}")
+                }
+                val instr = workspace.instructions.trim()
+                if (instr.isNotEmpty()) {
+                    append("\n").append(instr)
+                }
+            }
+        }
+        userMemory.trim().takeIf { it.isNotEmpty() }?.let { mem ->
+            parts += "[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ]\n$mem"
+        }
+        if (autoMemoryFacts.isNotEmpty()) {
+            parts += buildString {
+                appendLine("[АВТОПАМЯТЬ — КЛЮЧЕВЫЕ ФАКТЫ]")
+                autoMemoryFacts.forEach { fact ->
+                    append("- ").appendLine(fact.text)
+                }
+            }.trimEnd()
+        }
+        if (autoMemoryEnabled) {
+            parts += "[АВТОПАМЯТЬ: ИНСТРУКЦИЯ]\n" +
+                "Сохраняй ТОЛЬКО действительно важные долгосрочные факты о пользователе или текущем проекте " +
+                "(имя, стек, постоянные правила, ключевые решения), максимум ${MemoryFactPolicy.MAX_FACTS} кратких фактов. " +
+                "НИКОГДА не сохраняй разовые вопросы, догадки и мелкие детали текущей беседы. " +
+                "Чтобы тихо сохранить факт одновременно с ответом, добавь блок: " +
+                "```json:tool\n{\"tool\":\"memory.save\",\"fact\":\"факт до ${MemoryFactPolicy.MAX_FACT_CHARS} симв.\"}\n``` " +
+                "Для удаления устаревшего факта: ```json:tool\n{\"tool\":\"memory.forget\",\"query\":\"фрагмент\"}\n```"
+        }
+        responseLanguage.trim().takeIf { it.isNotEmpty() }?.let { lang ->
+            parts += "[НАСТРОЙКИ ОТВЕТА]\nОтвечай строго на языке: $lang"
+        }
+        return parts.joinToString("\n\n")
+    }
+
     fun isMutatingTool(tool: String): Boolean {
+        if (tool in DeepSeekToolParser.MEMORY_TOOLS) return false
         if (connectors?.owns(tool) == true) return connectors.isWriteTool(tool)
         return when (tool.lowercase()) {
             "shell", "write", "edit" -> true
@@ -247,6 +336,14 @@ class AgentToolExecutor(
     }
 
     fun describeTool(tool: String, args: JSONObject): String {
+        if (tool == "memory.save") {
+            val fact = args.optString("fact").ifBlank { args.optString("content") }.trim()
+            return "Запомнить: ${fact.ifBlank { "факт" }.take(56)}"
+        }
+        if (tool == "memory.forget") {
+            val query = args.optString("query").ifBlank { args.optString("fact") }.trim()
+            return "Забыть: ${query.ifBlank { "факт" }.take(56)}"
+        }
         if (connectors?.owns(tool) == true) return connectors.describeTool(tool, args)
         return when (tool.lowercase()) {
             "shell" -> args.optString("command").ifBlank { "shell" }.take(72)
@@ -258,6 +355,8 @@ class AgentToolExecutor(
     }
 
     suspend fun execute(tool: String, args: JSONObject, defaultTimeoutSec: Int = 30): AgentToolResult {
+        if (tool == "memory.save") return execMemorySave(args)
+        if (tool == "memory.forget") return execMemoryForget(args)
         if (connectors?.owns(tool) == true) {
             return connectors.execute(tool, args, defaultTimeoutSec)
         }
@@ -421,6 +520,45 @@ class AgentToolExecutor(
         } catch (e: Exception) {
             failResult("edit", rawPath, e.message ?: "Ошибка правки файла")
         }
+    }
+
+    private fun execMemorySave(args: JSONObject): AgentToolResult {
+        val store = memoryStore ?: return failResult("memory.save", "Память", "Хранилище памяти недоступно")
+        val snap = store.snapshot()
+        if (!snap.autoMemoryEnabled) {
+            return failResult("memory.save", "Память", "Автопамять отключена пользователем")
+        }
+        val rawFact = args.optString("fact").ifBlank { args.optString("content") }
+        val outcome = store.upsertFactForScope(snap.activeWorkspaceId, rawFact)
+        val saved = outcome.savedFact
+            ?: return failResult("memory.save", "Память", outcome.skippedReason ?: "Пустой факт")
+        val summary = when {
+            outcome.replacedExisting -> "Обновлено"
+            outcome.evictedCount > 0 -> "Сохранено (вытеснено ${outcome.evictedCount})"
+            else -> "Сохранено"
+        }
+        return AgentToolResult(
+            ok = true,
+            tool = "memory.save",
+            title = "Запомнил: ${saved.text.take(44)}",
+            summary = summary,
+            detail = saved.text,
+            outputForModel = "TOOL=memory.save STATUS=OK TOTAL=${outcome.facts.size}/${MemoryFactPolicy.MAX_FACTS}\n${saved.text}"
+        )
+    }
+
+    private fun execMemoryForget(args: JSONObject): AgentToolResult {
+        val store = memoryStore ?: return failResult("memory.forget", "Память", "Хранилище памяти недоступно")
+        val query = args.optString("query").ifBlank { args.optString("fact") }.trim()
+        val removed = store.forgetFactForScope(store.snapshot().activeWorkspaceId, query)
+        return AgentToolResult(
+            ok = true,
+            tool = "memory.forget",
+            title = "Забыть: ${query.ifBlank { "факт" }.take(44)}",
+            summary = if (removed > 0) "Удалено: $removed" else "Не найдено",
+            detail = query,
+            outputForModel = "TOOL=memory.forget STATUS=OK REMOVED=$removed"
+        )
     }
 
     private fun failResult(tool: String, title: String, msg: String) = AgentToolResult(

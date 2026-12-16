@@ -21,6 +21,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,10 +34,13 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import com.example.deepseekclient.data.Workspace
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -101,6 +105,8 @@ fun ChatScreen(
     var showTextAttachModal by remember { mutableStateOf(false) }
     var editingMessage by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var inAppPickerKind by remember { mutableStateOf<PickerTargetKind?>(null) }
+    var showWorkspaceModal by remember { mutableStateOf(false) }
+    var editingWorkspace by remember { mutableStateOf<Workspace?>(null) }
 
     val pickSystemPhotos = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(10)
@@ -232,6 +238,14 @@ fun ChatScreen(
         }
     }
 
+    LaunchedEffect(drawerState.isOpen) {
+        if (drawerState.isOpen && !viewModel.loadingSessions &&
+            (viewModel.sessionList.isEmpty() || viewModel.sessionsError != null)
+        ) {
+            viewModel.loadSessionsPage(append = false)
+        }
+    }
+
     BackHandler(enabled = drawerState.isOpen && !showSettingsDialog) {
         scope.launch { drawerState.close() }
     }
@@ -275,13 +289,25 @@ fun ChatScreen(
         gesturesEnabled = drawerState.isOpen || !imeVisible,
         drawerContent = {
             ChatDrawerContent(
-                sessions = viewModel.sessionList,
+                sessions = viewModel.sessionList.toList(),
                 activeSessionId = viewModel.session?.id,
                 hasMore = viewModel.sessionsHasMore,
                 loading = viewModel.loadingSessions,
                 errorText = viewModel.sessionsError,
                 accountLabel = accountLabel,
                 isDarkTheme = viewModel.isDarkTheme,
+                workspaces = viewModel.workspaces,
+                activeWorkspaceId = viewModel.activeWorkspaceId,
+                sessionWorkspaceMap = viewModel.sessionWorkspaceMap,
+                onSelectWorkspace = { id -> viewModel.selectWorkspace(id) },
+                onCreateWorkspace = {
+                    editingWorkspace = null
+                    showWorkspaceModal = true
+                },
+                onEditWorkspace = { ws ->
+                    editingWorkspace = ws
+                    showWorkspaceModal = true
+                },
                 onNewChat = {
                     viewModel.startNewChat()
                     scope.launch { drawerState.close() }
@@ -343,6 +369,41 @@ fun ChatScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+
+                viewModel.activeWorkspace()?.let { ws ->
+                    Surface(
+                        shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+                        color = du.bgSurface,
+                        border = BorderStroke(1.dp, du.borderSubtle),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                            .clickable {
+                                editingWorkspace = ws
+                                showWorkspaceModal = true
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Folder,
+                                contentDescription = "Пространство",
+                                tint = du.textMuted,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = ws.name,
+                                color = du.textBody,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 96.dp)
+                            )
+                        }
+                    }
+                }
 
                 if (viewModel.messages.isNotEmpty() || viewModel.streaming) {
                     TopUsageBadge(usage = viewModel.liveMetrics)
@@ -595,16 +656,22 @@ fun ChatScreen(
                 initialTimeoutSec = viewModel.commandTimeoutSec,
                 initialLanguage = viewModel.responseLanguage,
                 initialMemory = viewModel.userMemory,
+                initialAutoMemoryEnabled = viewModel.autoMemoryEnabled,
+                activeWorkspaceName = viewModel.activeWorkspace()?.name,
+                autoMemoryFacts = viewModel.activeAutoMemoryFacts(),
+                onDeleteAutoFact = { factId -> viewModel.deleteMemoryFact(factId) },
+                onClearAutoFacts = { viewModel.clearAutoMemoryFacts() },
                 initialPhotoPickerMode = viewModel.photoPickerMode,
                 initialFilePickerMode = viewModel.filePickerMode,
                 initialCustomPickers = viewModel.customPickers,
                 initialUiScale = viewModel.uiScale,
-                onSave = { autoApprove, timeoutSec, language, memory, photoMode, fileMode, pickers, uiScale ->
+                onSave = { autoApprove, timeoutSec, language, memory, autoMemory, photoMode, fileMode, pickers, uiScale ->
                     viewModel.saveSettings(
                         autoApprove = autoApprove,
                         timeoutSec = timeoutSec,
                         language = language,
                         memory = memory,
+                        autoMemory = autoMemory,
                         photoMode = photoMode,
                         fileMode = fileMode,
                         pickers = pickers,
@@ -721,6 +788,24 @@ fun ChatScreen(
                 viewModel.deleteAllSessions()
             },
             onDismiss = { showDeleteAllDialog = false }
+        )
+    }
+
+    if (showWorkspaceModal) {
+        val currentWs = editingWorkspace
+        WorkspaceEditorModal(
+            existing = currentWs,
+            onSave = { name, instructions ->
+                viewModel.saveWorkspace(currentWs?.id, name, instructions)
+                showWorkspaceModal = false
+            },
+            onDelete = currentWs?.let { target ->
+                {
+                    viewModel.deleteWorkspace(target.id)
+                    showWorkspaceModal = false
+                }
+            },
+            onDismiss = { showWorkspaceModal = false }
         )
     }
 }

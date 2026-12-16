@@ -6,6 +6,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.Cookie
@@ -17,9 +18,9 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import java.io.BufferedReader
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Cookie matching follows OkHttp domain/path rules and keeps distinct paths for the same cookie name. */
 class MemoryCookieJar : ClearableCookieJar {
@@ -62,6 +63,11 @@ class DeepSeekTransport(
         .build()
 
     private val baseHost: String = endpoint("/").host
+    private val unaryClient = client.newBuilder()
+        .readTimeout(35, TimeUnit.SECONDS)
+        .writeTimeout(35, TimeUnit.SECONDS)
+        .callTimeout(50, TimeUnit.SECONDS)
+        .build()
     private val wsClient = client.newBuilder()
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
@@ -86,7 +92,7 @@ class DeepSeekTransport(
         .toHttpUrlOrNull() ?: throw IllegalArgumentException("Invalid API URL")
 
     suspend fun execute(request: Request): Response = withContext(Dispatchers.IO) {
-        newCall(request).execute()
+        unaryClient.newCall(authenticatedRequest(request)).execute()
     }
 }
 
@@ -100,12 +106,12 @@ class SseDecoder {
     private var eventName: String? = null
 
     fun acceptLine(line: String): SseEvent? = when {
-        line.startsWith("event: ") -> {
-            eventName = line.removePrefix("event: ")
+        line.startsWith("event:") -> {
+            eventName = line.removePrefix("event:").trimStart(' ')
             null
         }
-        line.startsWith("data: ") -> {
-            val event = SseEvent(eventName, line.removePrefix("data: "))
+        line.startsWith("data:") -> {
+            val event = SseEvent(eventName, line.removePrefix("data:").trimStart(' '))
             eventName = null
             event
         }
@@ -122,6 +128,7 @@ class SseStreamClient(private val transport: DeepSeekTransport) {
     suspend fun collect(request: Request, onEvent: (SseEvent) -> Unit) {
         val call = transport.newCall(request)
         val channel = Channel<SseEvent>(Channel.UNLIMITED)
+        val pendingEvents = AtomicInteger(0)
         coroutineScope {
             val readerJob = launch(Dispatchers.IO) {
                 try {
@@ -138,25 +145,27 @@ class SseStreamClient(private val transport: DeepSeekTransport) {
                         }
                         val heartbeatSeconds = response.header("x-ds-sse-heartbeat-timeout-secs")
                             ?.toLongOrNull()?.takeIf { it > 0 } ?: 10L
-                        body.source().timeout().timeout(heartbeatSeconds, TimeUnit.SECONDS)
+                        val readTimeoutSeconds = maxOf(heartbeatSeconds * 3L, 45L)
+                        val source = body.source()
+                        source.timeout().timeout(readTimeoutSeconds, TimeUnit.SECONDS)
                         val decoder = SseDecoder()
                         var frames = 0
-                        body.charStream().buffered().use { reader: BufferedReader ->
-                            while (isActive) {
-                                val line = reader.readLine() ?: break
-                                decoder.acceptLine(line)?.let { event ->
-                                    frames++
-                                    if (frames <= SSE_LOG_FRAME_LIMIT) {
-                                        android.util.Log.i(
-                                            "DeepSeekSse",
-                                            "frame#$frames event=${event.event ?: "-"} data=${event.data.take(240)}"
-                                        )
-                                    }
-                                    channel.trySend(event)
+                        while (isActive) {
+                            val line = source.readUtf8Line() ?: break
+                            decoder.acceptLine(line)?.let { event ->
+                                frames++
+                                if (frames <= SSE_LOG_FRAME_LIMIT) {
+                                    android.util.Log.i(
+                                        "DeepSeekSse",
+                                        "frame#$frames event=${event.event ?: "-"} data=${event.data.take(240)}"
+                                    )
+                                }
+                                if (channel.trySend(event).isSuccess) {
+                                    pendingEvents.incrementAndGet()
                                 }
                             }
-                            decoder.finish()
                         }
+                        decoder.finish()
                         android.util.Log.i("DeepSeekSse", "${request.url.encodedPath} stream ended frames=$frames")
                     }
                     channel.close()
@@ -166,8 +175,17 @@ class SseStreamClient(private val transport: DeepSeekTransport) {
             }
             try {
                 withContext(Dispatchers.Main.immediate) {
+                    var lastFrameYieldNs = System.nanoTime()
                     for (event in channel) {
+                        pendingEvents.decrementAndGet()
                         onEvent(event)
+                        if (pendingEvents.get() > 0) {
+                            val nowNs = System.nanoTime()
+                            if (nowNs - lastFrameYieldNs >= 16_000_000L) {
+                                lastFrameYieldNs = nowNs
+                                yield()
+                            }
+                        }
                     }
                 }
             } finally {

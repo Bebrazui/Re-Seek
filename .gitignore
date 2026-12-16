@@ -13,3 +13,4 @@ build/
 *.jks
 captures/
 .DS_Store
+*.log

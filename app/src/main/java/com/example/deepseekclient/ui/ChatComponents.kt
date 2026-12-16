@@ -100,6 +100,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.deepseekclient.data.ChatSession
+import com.example.deepseekclient.data.MemoryFact
+import com.example.deepseekclient.data.MemoryFactPolicy
+import com.example.deepseekclient.data.Workspace
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -153,6 +156,12 @@ fun ChatDrawerContent(
     errorText: String?,
     accountLabel: String?,
     isDarkTheme: Boolean,
+    workspaces: List<Workspace> = emptyList(),
+    activeWorkspaceId: String? = null,
+    sessionWorkspaceMap: Map<String, String> = emptyMap(),
+    onSelectWorkspace: (String?) -> Unit = {},
+    onCreateWorkspace: () -> Unit = {},
+    onEditWorkspace: (Workspace) -> Unit = {},
     onNewChat: () -> Unit,
     onSelectSession: (ChatSession) -> Unit,
     onDeleteSession: (ChatSession) -> Unit,
@@ -184,9 +193,16 @@ fun ChatDrawerContent(
         label = "searchIconAngle"
     )
 
-    val filtered = remember(sessions, searchQuery) {
-        val q = searchQuery.trim()
-        if (q.isEmpty()) sessions else sessions.filter {
+    val q = searchQuery.trim()
+    val scopedSessions = if (activeWorkspaceId == null) {
+        sessions.filter { sessionWorkspaceMap[it.id] == null }
+    } else {
+        sessions.filter { sessionWorkspaceMap[it.id] == activeWorkspaceId }
+    }
+    val filtered = if (q.isEmpty()) {
+        scopedSessions
+    } else {
+        scopedSessions.filter {
             (it.title ?: "Без названия").contains(q, ignoreCase = true) ||
                 it.id.contains(q, ignoreCase = true)
         }
@@ -343,6 +359,127 @@ fun ChatDrawerContent(
                         tint = du.textMuted,
                         modifier = Modifier.size(16.dp).rotate(-90f)
                     )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Folder,
+                        contentDescription = null,
+                        tint = du.textMuted,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Пространства",
+                        color = du.textMuted,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+                    color = du.bgSurface,
+                    border = BorderStroke(1.dp, du.borderSubtle),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                        .clickable(onClick = onCreateWorkspace)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Add,
+                            contentDescription = "Создать пространство",
+                            tint = du.textBody,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = "Создать",
+                            color = du.textBody,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val generalSelected = activeWorkspaceId == null
+                Surface(
+                    shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+                    color = if (generalSelected) du.accentSoft else du.bgSurface,
+                    border = BorderStroke(1.dp, if (generalSelected) du.borderDefault else du.borderSubtle),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                        .clickable { onSelectWorkspace(null) }
+                ) {
+                    Text(
+                        text = "Общее",
+                        color = if (generalSelected) du.textPrimary else du.textMuted,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+                workspaces.forEach { ws ->
+                    val selected = activeWorkspaceId == ws.id
+                    Surface(
+                        shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+                        color = if (selected) du.accentSoft else du.bgSurface,
+                        border = BorderStroke(1.dp, if (selected) du.borderDefault else du.borderSubtle),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                            .clickable { onSelectWorkspace(ws.id) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                start = 10.dp,
+                                end = if (selected) 7.dp else 10.dp,
+                                top = 5.dp,
+                                bottom = 5.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = ws.name,
+                                color = if (selected) du.textPrimary else du.textMuted,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = AppIcons.Settings,
+                                    contentDescription = "Настроить пространство",
+                                    tint = du.textMuted,
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clickable { onEditWorkspace(ws) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1504,6 +1641,11 @@ fun DeepUpgradeSettingsScreen(
     initialTimeoutSec: Int,
     initialLanguage: String,
     initialMemory: String,
+    initialAutoMemoryEnabled: Boolean = true,
+    activeWorkspaceName: String? = null,
+    autoMemoryFacts: List<MemoryFact> = emptyList(),
+    onDeleteAutoFact: (String) -> Unit = {},
+    onClearAutoFacts: () -> Unit = {},
     initialPhotoPickerMode: String,
     initialFilePickerMode: String,
     initialCustomPickers: List<CustomPickerConfig>,
@@ -1513,6 +1655,7 @@ fun DeepUpgradeSettingsScreen(
         timeoutSec: Int,
         language: String,
         memory: String,
+        autoMemory: Boolean,
         photoMode: String,
         fileMode: String,
         pickers: List<CustomPickerConfig>,
@@ -1532,6 +1675,7 @@ fun DeepUpgradeSettingsScreen(
     }
     var languageDraft by remember(initialLanguage) { mutableStateOf(initialLanguage) }
     var memoryDraft by remember(initialMemory) { mutableStateOf(initialMemory) }
+    var autoMemoryDraft by remember(initialAutoMemoryEnabled) { mutableStateOf(initialAutoMemoryEnabled) }
     var photoModeDraft by remember(initialPhotoPickerMode) { mutableStateOf(initialPhotoPickerMode) }
     var fileModeDraft by remember(initialFilePickerMode) { mutableStateOf(initialFilePickerMode) }
     var customPickersDraft by remember(initialCustomPickers) { mutableStateOf(initialCustomPickers) }
@@ -1579,6 +1723,7 @@ fun DeepUpgradeSettingsScreen(
                         parsedTimeout,
                         languageDraft,
                         memoryDraft,
+                        autoMemoryDraft,
                         photoModeDraft,
                         fileModeDraft,
                         customPickersDraft,
@@ -1830,16 +1975,128 @@ fun DeepUpgradeSettingsScreen(
                         }
                     }
                 } else if (activeTab == 1) {
-                    Text(
-                        text = "Факты, стек, стиль или любые правила — передаются модели в начале новых диалогов.",
-                        color = du.textMuted,
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Автопамять между чатами",
+                                color = du.textPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Модель сама сохраняет только важные факты, не засоряя контекст. Работает и без режима агента.",
+                                color = du.textMuted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = autoMemoryDraft,
+                            onCheckedChange = { autoMemoryDraft = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = du.accentText,
+                                checkedTrackColor = du.accent,
+                                uncheckedThumbColor = du.textMuted,
+                                uncheckedTrackColor = du.bgCode,
+                                uncheckedBorderColor = du.borderDefault
+                            )
+                        )
+                    }
+
+                    val scopeTitle = activeWorkspaceName?.let { "Пространство: $it" } ?: "Общая память"
+                    val usedChars = MemoryFactPolicy.totalChars(autoMemoryFacts)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = scopeTitle,
+                            color = du.textBody,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "${autoMemoryFacts.size}/${MemoryFactPolicy.MAX_FACTS} фактов · $usedChars/${MemoryFactPolicy.MAX_TOTAL_CHARS} симв.",
+                            color = du.textDim,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+
+                    if (autoMemoryFacts.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                            color = du.bgCode,
+                            border = BorderStroke(1.dp, du.borderSubtle),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Пока нет сохранённых фактов. Когда вы сообщите важные предпочтения или детали проекта, модель сохранит их сюда.",
+                                color = du.textDim,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            autoMemoryFacts.forEach { fact ->
+                                Surface(
+                                    shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                                    color = du.bgSurface,
+                                    border = BorderStroke(1.dp, du.borderSubtle),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = fact.text,
+                                            color = du.textPrimary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = AppIcons.Close,
+                                            contentDescription = "Удалить факт",
+                                            tint = du.textDim,
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .clickable { onDeleteAutoFact(fact.id) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            ModalGhostButton("Очистить факты", color = du.accentDanger, onClick = onClearAutoFacts)
+                        }
+                    }
+
+                    HorizontalDivider(color = du.borderSubtle)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Ручные правила",
+                            color = du.textPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Постоянные инструкции, которые передаются модели в начале новых диалогов.",
+                            color = du.textMuted,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     Surface(
                         shape = RoundedCornerShape(ThemeTokens.RadiusMd),
                         color = du.bgCode,
                         border = BorderStroke(1.dp, du.borderSubtle),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp)
                     ) {
                         Box(modifier = Modifier.padding(12.dp)) {
                             if (memoryDraft.isEmpty()) {
@@ -1854,13 +2111,13 @@ fun DeepUpgradeSettingsScreen(
                                 onValueChange = { memoryDraft = it },
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
                                 cursorBrush = SolidColor(du.textPrimary),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 216.dp)
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 136.dp)
                             )
                         }
                     }
                     if (memoryDraft.isNotEmpty()) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            ModalGhostButton("Очистить память", color = du.accentDanger) {
+                            ModalGhostButton("Очистить правила", color = du.accentDanger) {
                                 memoryDraft = ""
                             }
                         }
@@ -2216,5 +2473,97 @@ private fun SettingsChoiceChip(label: String, selected: Boolean, onClick: () -> 
             softWrap = false,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
         )
+    }
+}
+
+@Composable
+fun WorkspaceEditorModal(
+    existing: Workspace?,
+    onSave: (name: String, instructions: String) -> Unit,
+    onDelete: (() -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    var nameDraft by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
+    var instructionsDraft by remember(existing?.id) { mutableStateOf(existing?.instructions.orEmpty()) }
+
+    DeepUpgradeModal(
+        title = if (existing == null) "Новое пространство" else "Настройка пространства",
+        onDismiss = onDismiss
+    ) {
+        Text(
+            text = "Название",
+            color = du.textMuted,
+            style = MaterialTheme.typography.labelMedium
+        )
+        Surface(
+            shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+            color = du.bgCode,
+            border = BorderStroke(1.dp, du.borderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Box(modifier = Modifier.padding(10.dp)) {
+                if (nameDraft.isEmpty()) {
+                    Text(
+                        text = "Например: Бэкенд, Учёба, Личный проект",
+                        color = du.textDim,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                BasicTextField(
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
+                    cursorBrush = SolidColor(du.textPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        Text(
+            text = "Инструкции пространства",
+            color = du.textMuted,
+            style = MaterialTheme.typography.labelMedium
+        )
+        Surface(
+            shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+            color = du.bgCode,
+            border = BorderStroke(1.dp, du.borderSubtle),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp)
+        ) {
+            Box(modifier = Modifier.padding(10.dp)) {
+                if (instructionsDraft.isEmpty()) {
+                    Text(
+                        text = "Контекст, стек, правила или цели именно для этого пространства…",
+                        color = du.textDim,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                BasicTextField(
+                    value = instructionsDraft,
+                    onValueChange = { instructionsDraft = it },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(color = du.textPrimary),
+                    cursorBrush = SolidColor(du.textPrimary),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (existing != null && onDelete != null) {
+                ModalGhostButton("Удалить", color = du.accentDanger, onClick = onDelete)
+            }
+            Spacer(Modifier.weight(1f))
+            ModalGhostButton("Отмена", onClick = onDismiss)
+            val cleanName = nameDraft.trim()
+            ModalPrimaryPill("Сохранить", enabled = cleanName.isNotEmpty()) {
+                onSave(cleanName, instructionsDraft.trim())
+            }
+        }
     }
 }

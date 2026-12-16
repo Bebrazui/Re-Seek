@@ -18,6 +18,7 @@ import com.example.deepseekclient.data.EncryptedAuthSessionStore
 import com.example.deepseekclient.data.EncryptedCookieJar
 import com.example.deepseekclient.data.FileUploadRepository
 import com.example.deepseekclient.data.LocalAppDeviceIdProvider
+import com.example.deepseekclient.data.MemoryWorkspaceStore
 import com.example.deepseekclient.data.MfaTrustedDeviceManager
 import com.example.deepseekclient.data.ShumeiPreferencesStore
 import com.example.deepseekclient.data.SseStreamClient
@@ -96,7 +97,8 @@ class AppContainer(val app: Application) {
     val connectorRepo = ConnectorRepository(app)
     val connectorSecrets = ConnectorSecretStore(app)
     val connectorRuntime = ConnectorRuntime(app, connectorRepo, connectorSecrets)
-    val toolExecutor = AgentToolExecutor(alpineRuntime, connectorRuntime)
+    val memoryWorkspaceStore = MemoryWorkspaceStore(app)
+    val toolExecutor = AgentToolExecutor(alpineRuntime, connectorRuntime, memoryWorkspaceStore)
 }
 
 class DeepSeekApplication : Application() {

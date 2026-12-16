@@ -529,6 +529,50 @@ object AppIcons {
         }
     }
 
+    val Eye: ImageVector by lazy {
+        stroke16("Eye", strokeWidth = 1.35f) {
+            moveTo(1.8f, 8f)
+            curveTo(3.3f, 5.1f, 5.5f, 3.8f, 8f, 3.8f)
+            curveTo(10.5f, 3.8f, 12.7f, 5.1f, 14.2f, 8f)
+            curveTo(12.7f, 10.9f, 10.5f, 12.2f, 8f, 12.2f)
+            curveTo(5.5f, 12.2f, 3.3f, 10.9f, 1.8f, 8f)
+            close()
+            moveTo(9.8f, 8f)
+            arcTo(1.8f, 1.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 6.2f, 8f)
+            arcTo(1.8f, 1.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 9.8f, 8f)
+        }
+    }
+
+    val Code: ImageVector by lazy {
+        stroke16("Code", strokeWidth = 1.4f) {
+            moveTo(5.5f, 4.5f)
+            lineTo(2.3f, 8f)
+            lineTo(5.5f, 11.5f)
+            moveTo(10.5f, 4.5f)
+            lineTo(13.7f, 8f)
+            lineTo(10.5f, 11.5f)
+            moveTo(9f, 3.2f)
+            lineTo(7f, 12.8f)
+        }
+    }
+
+    val Fullscreen: ImageVector by lazy {
+        stroke16("Fullscreen", strokeWidth = 1.4f) {
+            moveTo(2.5f, 5.8f)
+            verticalLineTo(2.5f)
+            horizontalLineTo(5.8f)
+            moveTo(10.2f, 2.5f)
+            horizontalLineTo(13.5f)
+            verticalLineTo(5.8f)
+            moveTo(13.5f, 10.2f)
+            verticalLineTo(13.5f)
+            horizontalLineTo(10.2f)
+            moveTo(5.8f, 13.5f)
+            horizontalLineTo(2.5f)
+            verticalLineTo(10.2f)
+        }
+    }
+
     private fun stroke16(
         name: String,
         strokeWidth: Float = 1.5f,

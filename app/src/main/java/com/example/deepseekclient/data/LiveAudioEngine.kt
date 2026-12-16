@@ -241,7 +241,7 @@ class LiveMicrophoneCapture {
                 }
                 if (offset <= 0) break
                 val slice = if (offset == frameBytes) buffer.copyOf() else buffer.copyOf(offset)
-                val rms = LiveVadDetector.computePcm16RmsNorm(slice)
+                val rms = LiveVadDetector.analyzePcm16Frame(slice).hpRmsNorm
                 onFrame(slice, rms)
             }
         } finally {
@@ -256,7 +256,11 @@ class LiveMicrophoneCapture {
 
     @SuppressLint("MissingPermission")
     private fun createAudioRecord(sampleRate: Int, bufferSize: Int): AudioRecord? {
-        for (source in listOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_COMMUNICATION)) {
+        for (source in listOf(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC
+        )) {
             val candidate = runCatching {
                 AudioRecord(
                     source,

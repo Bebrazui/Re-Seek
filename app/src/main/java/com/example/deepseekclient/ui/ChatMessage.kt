@@ -271,10 +271,10 @@ fun MessageBubble(
                                         Spacer(Modifier.height(6.dp))
                                     }
                                     if (isStreaming) {
-                                        MarkdownContent(text = message.text)
+                                        MarkdownContent(text = message.text, isStreaming = true)
                                     } else {
                                         SelectionContainer {
-                                            MarkdownContent(text = message.text)
+                                            MarkdownContent(text = message.text, isStreaming = false)
                                         }
                                     }
                                 }

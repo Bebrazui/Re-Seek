@@ -86,6 +86,25 @@ class ChatHistoryMapperTest {
     }
 
     @Test
+    fun stripsConnectorsOnlyDirectiveFromUserTurn() {
+        val raw = listOf(
+            ChatHistoryMessage(
+                messageId = 11,
+                parentId = null,
+                role = "USER",
+                content = "[КОННЕКТОРЫ]\nПользователь подключил коннекторы.\n\n[Запрос пользователя]\nКакая погода в Москве?",
+                thinking = "",
+                searchSummary = "",
+                status = "FINISHED",
+                feedback = null
+            )
+        )
+        val mapped = ChatHistoryMapper.toUiMessages(raw)
+        assertEquals(1, mapped.size)
+        assertEquals("Какая погода в Москве?", mapped[0].text)
+    }
+
+    @Test
     fun roundTripsCustomPickerConfigs() {
         val original = listOf(
             CustomPickerConfig(

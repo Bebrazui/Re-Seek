@@ -36,7 +36,7 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
             thinkingText = extracted.thinkingText,
             searchSummary = extracted.searchSummary,
             fragmentCount = fragments.length(),
-            rawState = JSONObject(state.toString()),
+            rawState = state,
             responseStatus = status,
             tokenStats = stats
         )
