@@ -190,6 +190,12 @@ class DeepSeekUiPrefs(context: Context) {
         prefs.edit().putString(KEY_CUSTOM_PICKERS, PickerConfigSerializer.encode(list)).apply()
     }
 
+    fun uiScale(): Float = prefs.getFloat(KEY_UI_SCALE, 1.0f).coerceIn(0.80f, 1.25f)
+
+    fun setUiScale(scale: Float) {
+        prefs.edit().putFloat(KEY_UI_SCALE, scale.coerceIn(0.80f, 1.25f)).apply()
+    }
+
     private companion object {
         const val KEY_DARK_THEME = "dark_theme"
         const val KEY_AUTO_APPROVE = "agent_auto_approve"
@@ -199,6 +205,7 @@ class DeepSeekUiPrefs(context: Context) {
         const val KEY_PHOTO_PICKER_MODE = "photo_picker_mode"
         const val KEY_FILE_PICKER_MODE = "file_picker_mode"
         const val KEY_CUSTOM_PICKERS = "custom_pickers_json"
+        const val KEY_UI_SCALE = "ui_scale"
     }
 }
 

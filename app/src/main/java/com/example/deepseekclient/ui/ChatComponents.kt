@@ -1,12 +1,15 @@
 package com.example.deepseekclient.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -60,6 +63,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -205,7 +210,7 @@ fun ChatDrawerContent(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "DeepUpgrade",
+                    text = "Re:seek",
                     color = du.textPrimary,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
@@ -777,7 +782,13 @@ fun DeepUpgradeComposer(
 
     val uploadingAny = attachments.any { it.uploading }
     val hasReadyAttachments = attachments.any { it.serverId != null }
+    val hasDraftPayload = prompt.isNotBlank() || attachments.isNotEmpty()
     val sendEnabled = !uploadingAny && (streaming || prompt.isNotBlank() || hasReadyAttachments)
+    val actionMode = when {
+        streaming -> 2 // Stop
+        hasDraftPayload -> 1 // Send
+        else -> 0 // Live voice
+    }
 
     Box(
         modifier = Modifier
@@ -906,39 +917,47 @@ fun DeepUpgradeComposer(
 
                     Surface(
                         shape = RoundedCornerShape(ThemeTokens.RadiusMd),
-                        color = du.bgCode,
-                        border = BorderStroke(1.dp, du.borderSubtle),
+                        color = if (actionMode == 0) du.bgCode else du.textPrimary.copy(alpha = if (sendEnabled) 1f else 0.35f),
+                        border = if (actionMode == 0) BorderStroke(1.dp, du.borderSubtle) else null,
                         modifier = Modifier
                             .size(34.dp)
                             .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
-                            .clickable(enabled = !streaming, onClick = onOpenLiveVoice)
+                            .clickable(enabled = actionMode == 0 || sendEnabled) {
+                                when (actionMode) {
+                                    0 -> onOpenLiveVoice()
+                                    1 -> onSend()
+                                    else -> onStop()
+                                }
+                            }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = AppIcons.VoiceLive,
-                                contentDescription = "Голосовой режим",
-                                tint = if (streaming) du.textDim else du.textPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            AnimatedContent(
+                                targetState = actionMode,
+                                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                                label = "composerAction"
+                            ) { mode ->
+                                when (mode) {
+                                    0 -> Icon(
+                                        imageVector = AppIcons.VoiceLive,
+                                        contentDescription = "Голосовой режим",
+                                        tint = du.textPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    1 -> Icon(
+                                        imageVector = AppIcons.Send,
+                                        contentDescription = "Отправить",
+                                        tint = du.bgPage,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    else -> Icon(
+                                        imageVector = AppIcons.Stop,
+                                        contentDescription = "Остановить",
+                                        tint = du.bgPage,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                         }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
-                            .background(du.textPrimary.copy(alpha = if (sendEnabled) 1f else 0.35f))
-                            .clickable(enabled = sendEnabled) {
-                                if (streaming) onStop() else onSend()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (streaming) AppIcons.Stop else AppIcons.Send,
-                            contentDescription = if (streaming) "Остановить" else "Отправить",
-                            tint = du.bgPage,
-                            modifier = Modifier.size(16.dp)
-                        )
                     }
                 }
             }
@@ -1208,23 +1227,29 @@ private fun ComposerModePill(
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier.padding(horizontal = if (active) 10.dp else 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = null,
+                contentDescription = label,
                 tint = if (active) du.accentText else du.textMuted,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(15.dp)
             )
-            Text(
-                text = label,
-                color = if (active) du.accentText else du.textMuted,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                softWrap = false
-            )
+            AnimatedVisibility(
+                visible = active,
+                enter = fadeIn(tween(160)) + expandHorizontally(tween(180)),
+                exit = fadeOut(tween(120)) + shrinkHorizontally(tween(160))
+            ) {
+                Text(
+                    text = label,
+                    color = du.accentText,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(start = 5.dp)
+                )
+            }
         }
     }
 }
@@ -1482,6 +1507,7 @@ fun DeepUpgradeSettingsScreen(
     initialPhotoPickerMode: String,
     initialFilePickerMode: String,
     initialCustomPickers: List<CustomPickerConfig>,
+    initialUiScale: Float,
     onSave: (
         autoApprove: Boolean,
         timeoutSec: Int,
@@ -1489,7 +1515,8 @@ fun DeepUpgradeSettingsScreen(
         memory: String,
         photoMode: String,
         fileMode: String,
-        pickers: List<CustomPickerConfig>
+        pickers: List<CustomPickerConfig>,
+        uiScale: Float
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1497,6 +1524,7 @@ fun DeepUpgradeSettingsScreen(
     var activeTab by remember { mutableIntStateOf(0) }
     var autoApprove by remember(initialAutoApprove) { mutableStateOf(initialAutoApprove) }
     var timeoutDraft by remember(initialTimeoutSec) { mutableStateOf(initialTimeoutSec.toString()) }
+    var uiScaleDraft by remember(initialUiScale) { mutableFloatStateOf(initialUiScale.coerceIn(0.80f, 1.25f)) }
 
     val presetLanguages = remember { listOf("", "Русский", "English") }
     var customLangMode by remember(initialLanguage) {
@@ -1553,7 +1581,8 @@ fun DeepUpgradeSettingsScreen(
                         memoryDraft,
                         photoModeDraft,
                         fileModeDraft,
-                        customPickersDraft
+                        customPickersDraft,
+                        uiScaleDraft
                     )
                 }
             }
@@ -1585,6 +1614,68 @@ fun DeepUpgradeSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 if (activeTab == 0) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val scalePct = (uiScaleDraft * 100f).roundToInt()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Размер интерфейса",
+                                    color = du.textPrimary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "Масштаб текста, кнопок и отступов: $scalePct%",
+                                    color = du.textMuted,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            if (scalePct != 100) {
+                                ModalGhostButton("Сброс") { uiScaleDraft = 1.0f }
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                0.85f to "85%",
+                                0.92f to "92%",
+                                1.0f to "100%",
+                                1.10f to "110%",
+                                1.20f to "120%"
+                            ).forEach { (preset, label) ->
+                                SettingsChoiceChip(
+                                    label = label,
+                                    selected = kotlin.math.abs(uiScaleDraft - preset) < 0.015f,
+                                    onClick = { uiScaleDraft = preset }
+                                )
+                            }
+                        }
+                        Slider(
+                            value = uiScaleDraft,
+                            onValueChange = { raw ->
+                                uiScaleDraft = ((raw * 20f).roundToInt() / 20f).coerceIn(0.80f, 1.25f)
+                            },
+                            valueRange = 0.80f..1.25f,
+                            steps = 8,
+                            colors = SliderDefaults.colors(
+                                thumbColor = du.textPrimary,
+                                activeTrackColor = du.textPrimary,
+                                inactiveTrackColor = du.bgCode,
+                                activeTickColor = du.bgPage,
+                                inactiveTickColor = du.borderDefault
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    HorizontalDivider(color = du.borderSubtle)
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,

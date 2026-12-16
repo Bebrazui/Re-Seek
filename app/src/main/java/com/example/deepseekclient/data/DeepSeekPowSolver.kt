@@ -1,6 +1,9 @@
 package com.example.deepseekclient.data
 
+import java.util.Arrays
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -99,10 +102,12 @@ object DeepSeekHashV1 {
     /** Computes the 23-round SHA3-256 (`RC[1..23]`) digest matching `librscrypto.so` `sub_19bc0` + `sub_1a7e8`. */
     fun digest(input: ByteArray): ByteArray {
         val state = LongArray(25)
+        val c = LongArray(5)
+        val b = LongArray(25)
         var offset = 0
         while (offset + RATE_BYTES <= input.size) {
             xorBlock(state, input, offset, RATE_BYTES)
-            keccakP23(state)
+            keccakP23(state, c, b)
             offset += RATE_BYTES
         }
         val tail = ByteArray(RATE_BYTES)
@@ -111,7 +116,7 @@ object DeepSeekHashV1 {
         tail[remaining] = (tail[remaining].toInt() xor 0x06).toByte()
         tail[RATE_BYTES - 1] = (tail[RATE_BYTES - 1].toInt() xor 0x80).toByte()
         xorBlock(state, tail, 0, RATE_BYTES)
-        keccakP23(state)
+        keccakP23(state, c, b)
 
         val out = ByteBuffer.allocate(DIGEST_BYTES).order(ByteOrder.LITTLE_ENDIAN)
         for (i in 0 until 4) out.putLong(state[i])
@@ -120,61 +125,203 @@ object DeepSeekHashV1 {
 
     /**
      * Searches `nonce` in `0 until difficulty` such that `digest("${salt}_${expireAt}_$nonce")`
-     * matches [challengeHex]. Returns `-1` when parameters are invalid or no match is found.
+     * matches [challengeHex]. Uses zero-allocation multi-threaded workers on larger difficulties.
      */
     fun solve(salt: String, expireAt: Long, challengeHex: String, difficulty: Long): Long {
         if (difficulty < 1L) return -1L
         val target = decodeHex(challengeHex) ?: return -1L
         if (target.size != DIGEST_BYTES) return -1L
-        val base = "${salt}_${expireAt}_".toByteArray(Charsets.UTF_8)
+        val t0 = readLeLong(target, 0)
+        val t1 = readLeLong(target, 8)
+        val t2 = readLeLong(target, 16)
+        val t3 = readLeLong(target, 24)
 
-        // Pre-absorb full 136-byte prefix blocks once, mirroring `sub_19bc0` optimization.
+        val base = "${salt}_${expireAt}_".toByteArray(Charsets.UTF_8)
         val baseState = LongArray(25)
+        val c = LongArray(5)
+        val b = LongArray(25)
         val fullBytes = (base.size / RATE_BYTES) * RATE_BYTES
         var off = 0
         while (off < fullBytes) {
             xorBlock(baseState, base, off, RATE_BYTES)
-            keccakP23(baseState)
+            keccakP23(baseState, c, b)
             off += RATE_BYTES
         }
-        val baseTailLen = base.size - fullBytes
-        val workState = LongArray(25)
-        val block = ByteArray(RATE_BYTES)
 
-        for (nonce in 0L until difficulty) {
+        if (difficulty < PARALLEL_THRESHOLD) {
+            return solveBatch(base, fullBytes, baseState, t0, t1, t2, t3, 0L, difficulty, null)
+        }
+
+        val workerCount = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        val nextStart = AtomicLong(0L)
+        val found = AtomicBoolean(false)
+        val answer = AtomicLong(-1L)
+        val batchSize = 2048L
+
+        val workers = Array(workerCount) { idx ->
+            Thread({
+                val stateCopy = baseState.copyOf()
+                val localWork = LongArray(25)
+                val localC = LongArray(5)
+                val localB = LongArray(25)
+                val localBlock = ByteArray(RATE_BYTES)
+                val asciiBuf = ByteArray(20)
+                while (!found.get()) {
+                    val start = nextStart.getAndAdd(batchSize)
+                    if (start >= difficulty) break
+                    val end = minOf(start + batchSize, difficulty)
+                    val hit = solveBatchWithBuffers(
+                        base = base,
+                        fullBytes = fullBytes,
+                        baseState = stateCopy,
+                        t0 = t0,
+                        t1 = t1,
+                        t2 = t2,
+                        t3 = t3,
+                        startNonce = start,
+                        endNonce = end,
+                        stopFlag = found,
+                        workState = localWork,
+                        c = localC,
+                        b = localB,
+                        block = localBlock,
+                        asciiBuf = asciiBuf
+                    )
+                    if (hit >= 0L) {
+                        if (found.compareAndSet(false, true)) {
+                            answer.set(hit)
+                        }
+                        break
+                    }
+                }
+            }, "ds-pow-$idx").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        workers.forEach { thread ->
+            runCatching { thread.join() }
+        }
+        return answer.get()
+    }
+
+    private fun solveBatch(
+        base: ByteArray,
+        fullBytes: Int,
+        baseState: LongArray,
+        t0: Long,
+        t1: Long,
+        t2: Long,
+        t3: Long,
+        startNonce: Long,
+        endNonce: Long,
+        stopFlag: AtomicBoolean?
+    ): Long = solveBatchWithBuffers(
+        base = base,
+        fullBytes = fullBytes,
+        baseState = baseState,
+        t0 = t0,
+        t1 = t1,
+        t2 = t2,
+        t3 = t3,
+        startNonce = startNonce,
+        endNonce = endNonce,
+        stopFlag = stopFlag,
+        workState = LongArray(25),
+        c = LongArray(5),
+        b = LongArray(25),
+        block = ByteArray(RATE_BYTES),
+        asciiBuf = ByteArray(20)
+    )
+
+    private fun solveBatchWithBuffers(
+        base: ByteArray,
+        fullBytes: Int,
+        baseState: LongArray,
+        t0: Long,
+        t1: Long,
+        t2: Long,
+        t3: Long,
+        startNonce: Long,
+        endNonce: Long,
+        stopFlag: AtomicBoolean?,
+        workState: LongArray,
+        c: LongArray,
+        b: LongArray,
+        block: ByteArray,
+        asciiBuf: ByteArray
+    ): Long {
+        val baseTailLen = base.size - fullBytes
+        var combined: ByteArray? = null
+        var nonce = startNonce
+        while (nonce < endNonce) {
+            if (stopFlag != null && (nonce and 0xFFL) == 0L && stopFlag.get()) return -1L
             System.arraycopy(baseState, 0, workState, 0, 25)
-            val nonceBytes = nonce.toString().toByteArray(Charsets.US_ASCII)
-            if (baseTailLen + nonceBytes.size < RATE_BYTES) {
-                block.fill(0)
+            val nonceLen = writePositiveAscii(nonce, asciiBuf)
+            val asciiStart = asciiBuf.size - nonceLen
+
+            if (baseTailLen + nonceLen < RATE_BYTES) {
+                Arrays.fill(block, 0.toByte())
                 if (baseTailLen > 0) System.arraycopy(base, fullBytes, block, 0, baseTailLen)
-                System.arraycopy(nonceBytes, 0, block, baseTailLen, nonceBytes.size)
-                val pos = baseTailLen + nonceBytes.size
+                System.arraycopy(asciiBuf, asciiStart, block, baseTailLen, nonceLen)
+                val pos = baseTailLen + nonceLen
                 block[pos] = (block[pos].toInt() xor 0x06).toByte()
                 block[RATE_BYTES - 1] = (block[RATE_BYTES - 1].toInt() xor 0x80).toByte()
                 xorBlock(workState, block, 0, RATE_BYTES)
-                keccakP23(workState)
+                keccakP23(workState, c, b)
             } else {
-                val combined = ByteArray(baseTailLen + nonceBytes.size)
-                if (baseTailLen > 0) System.arraycopy(base, fullBytes, combined, 0, baseTailLen)
-                System.arraycopy(nonceBytes, 0, combined, baseTailLen, nonceBytes.size)
+                val needed = baseTailLen + nonceLen
+                val buf = if (combined != null && combined.size >= needed) combined else ByteArray(needed).also { combined = it }
+                if (baseTailLen > 0) System.arraycopy(base, fullBytes, buf, 0, baseTailLen)
+                System.arraycopy(asciiBuf, asciiStart, buf, baseTailLen, nonceLen)
                 var pos = 0
-                while (pos + RATE_BYTES <= combined.size) {
-                    xorBlock(workState, combined, pos, RATE_BYTES)
-                    keccakP23(workState)
+                while (pos + RATE_BYTES <= needed) {
+                    xorBlock(workState, buf, pos, RATE_BYTES)
+                    keccakP23(workState, c, b)
                     pos += RATE_BYTES
                 }
-                block.fill(0)
-                val rem = combined.size - pos
-                if (rem > 0) System.arraycopy(combined, pos, block, 0, rem)
+                Arrays.fill(block, 0.toByte())
+                val rem = needed - pos
+                if (rem > 0) System.arraycopy(buf, pos, block, 0, rem)
                 block[rem] = (block[rem].toInt() xor 0x06).toByte()
                 block[RATE_BYTES - 1] = (block[RATE_BYTES - 1].toInt() xor 0x80).toByte()
                 xorBlock(workState, block, 0, RATE_BYTES)
-                keccakP23(workState)
+                keccakP23(workState, c, b)
             }
-            if (matchesDigest(workState, target)) return nonce
+            if (workState[0] == t0 && workState[1] == t1 && workState[2] == t2 && workState[3] == t3) {
+                return nonce
+            }
+            nonce++
         }
         return -1L
     }
+
+    private fun writePositiveAscii(value: Long, out: ByteArray): Int {
+        if (value == 0L) {
+            out[out.lastIndex] = '0'.code.toByte()
+            return 1
+        }
+        var v = value
+        var idx = out.size
+        while (v > 0L) {
+            idx--
+            out[idx] = ('0'.code + (v % 10L).toInt()).toByte()
+            v /= 10L
+        }
+        return out.size - idx
+    }
+
+    private fun readLeLong(data: ByteArray, offset: Int): Long =
+        (data[offset].toLong() and 0xffL) or
+            ((data[offset + 1].toLong() and 0xffL) shl 8) or
+            ((data[offset + 2].toLong() and 0xffL) shl 16) or
+            ((data[offset + 3].toLong() and 0xffL) shl 24) or
+            ((data[offset + 4].toLong() and 0xffL) shl 32) or
+            ((data[offset + 5].toLong() and 0xffL) shl 40) or
+            ((data[offset + 6].toLong() and 0xffL) shl 48) or
+            ((data[offset + 7].toLong() and 0xffL) shl 56)
+
+    private const val PARALLEL_THRESHOLD = 8_192L
 
     fun encodeAuthedSolution(challenge: ServerChatChallenge, answer: Long, targetPath: String): String {
         val json = JSONObject().apply {
@@ -194,17 +341,6 @@ object DeepSeekHashV1 {
             put("answer", answer)
         }.toString()
         return Base64.getEncoder().encodeToString(json.toByteArray(Charsets.UTF_8))
-    }
-
-    private fun matchesDigest(state: LongArray, target: ByteArray): Boolean {
-        for (wordIdx in 0 until 4) {
-            val word = state[wordIdx]
-            val baseByte = wordIdx * 8
-            for (b in 0 until 8) {
-                if (((word ushr (b * 8)) and 0xffL).toByte() != target[baseByte + b]) return false
-            }
-        }
-        return true
     }
 
     private fun decodeHex(hex: String): ByteArray? {
@@ -235,9 +371,7 @@ object DeepSeekHashV1 {
         }
     }
 
-    private fun keccakP23(state: LongArray) {
-        val c = LongArray(5)
-        val b = LongArray(25)
+    private fun keccakP23(state: LongArray, c: LongArray, b: LongArray) {
         for (round in 1 until 24) {
             for (x in 0 until 5) {
                 c[x] = state[x] xor state[x + 5] xor state[x + 10] xor state[x + 15] xor state[x + 20]
@@ -357,7 +491,7 @@ class DeepSeekChatProofProvider(
     }
 
     private companion object {
-        const val PREWARM_TTL_MS = 22_000L
+        const val PREWARM_TTL_MS = 28_000L
     }
 }
 

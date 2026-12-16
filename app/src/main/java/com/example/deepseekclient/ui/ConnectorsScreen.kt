@@ -1,14 +1,17 @@
 package com.example.deepseekclient.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,28 +40,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.deepseekclient.R
 import com.example.deepseekclient.data.connectors.ConnectorManifest
-import kotlin.math.abs
-
-private val ConnectorAvatarColors = listOf(
-    Color(0xFF3B82F6),
-    Color(0xFF8B5CF6),
-    Color(0xFFEC4899),
-    Color(0xFFF59E0B),
-    Color(0xFF10B981),
-    Color(0xFF06B6D4),
-    Color(0xFFEF4444),
-    Color(0xFF6366F1)
-)
 
 /** Компактная кнопка в верхней панели чата. */
 @Composable
@@ -192,20 +187,16 @@ fun ConnectorsScreen(
             ) {
                 if (normalizedQuery.isEmpty() && recommended.isNotEmpty()) {
                     item { ConnectorSectionLabel("Рекомендуемые") }
-                    items(recommended, key = { "rec_${it.id}" }) { manifest ->
-                        ConnectorCard(
-                            manifest = manifest,
-                            enabled = manifest.id in enabledIds,
-                            connected = manifest.id in connectedIds,
-                            busy = busyConnectorId == manifest.id,
-                            onConnectClick = {
-                                if (manifest.auth.requiresToken && manifest.id !in connectedIds) {
-                                    requestToken(manifest)
-                                } else {
-                                    onToggle(manifest.id, true)
-                                }
-                            },
-                            onDisconnectClick = { onDisconnect(manifest.id) }
+                    val recRows = recommended.chunked(2)
+                    items(recRows, key = { pair -> "rec_" + pair.joinToString("_") { it.id } }) { pair ->
+                        ConnectorTileRow(
+                            pair = pair,
+                            enabledIds = enabledIds,
+                            connectedIds = connectedIds,
+                            busyConnectorId = busyConnectorId,
+                            onRequestToken = ::requestToken,
+                            onToggle = onToggle,
+                            onDisconnect = onDisconnect
                         )
                     }
                     if (others.isNotEmpty()) {
@@ -225,25 +216,21 @@ fun ConnectorsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 40.dp),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            textAlign = TextAlign.Center
                         )
                     }
                 } else {
                     val list = if (normalizedQuery.isEmpty() && recommended.isNotEmpty()) others else filtered
-                    items(list, key = { it.id }) { manifest ->
-                        ConnectorCard(
-                            manifest = manifest,
-                            enabled = manifest.id in enabledIds,
-                            connected = manifest.id in connectedIds,
-                            busy = busyConnectorId == manifest.id,
-                            onConnectClick = {
-                                if (manifest.auth.requiresToken && manifest.id !in connectedIds) {
-                                    requestToken(manifest)
-                                } else {
-                                    onToggle(manifest.id, true)
-                                }
-                            },
-                            onDisconnectClick = { onDisconnect(manifest.id) }
+                    val rows = list.chunked(2)
+                    items(rows, key = { pair -> pair.joinToString("_") { it.id } }) { pair ->
+                        ConnectorTileRow(
+                            pair = pair,
+                            enabledIds = enabledIds,
+                            connectedIds = connectedIds,
+                            busyConnectorId = busyConnectorId,
+                            onRequestToken = ::requestToken,
+                            onToggle = onToggle,
+                            onDisconnect = onDisconnect
                         )
                     }
                 }
@@ -345,55 +332,98 @@ private fun ConnectorSectionLabel(text: String) {
 }
 
 @Composable
-private fun ConnectorCard(
+private fun ConnectorTileRow(
+    pair: List<ConnectorManifest>,
+    enabledIds: Set<String>,
+    connectedIds: Set<String>,
+    busyConnectorId: String?,
+    onRequestToken: (ConnectorManifest) -> Unit,
+    onToggle: (String, Boolean) -> Unit,
+    onDisconnect: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Max),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        pair.forEach { manifest ->
+            ConnectorTile(
+                manifest = manifest,
+                enabled = manifest.id in enabledIds,
+                connected = manifest.id in connectedIds,
+                busy = busyConnectorId == manifest.id,
+                onConnectClick = {
+                    if (manifest.auth.requiresToken && manifest.id !in connectedIds) {
+                        onRequestToken(manifest)
+                    } else {
+                        onToggle(manifest.id, true)
+                    }
+                },
+                onDisconnectClick = { onDisconnect(manifest.id) },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            )
+        }
+        if (pair.size == 1) {
+            Spacer(modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun ConnectorTile(
     manifest: ConnectorManifest,
     enabled: Boolean,
     connected: Boolean,
     busy: Boolean,
     onConnectClick: () -> Unit,
-    onDisconnectClick: () -> Unit
+    onDisconnectClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val du = MaterialTheme.deepUpgrade
     val active = enabled && (!manifest.auth.requiresToken || connected)
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         shape = RoundedCornerShape(ThemeTokens.RadiusLg),
         color = du.bgSurface,
         border = BorderStroke(1.dp, if (active) du.borderDefault else du.borderSubtle)
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            ConnectorAvatar(manifest)
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = manifest.name,
-                        color = du.textPrimary,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "v${manifest.version}",
-                        color = du.textDim,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-                Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                ConnectorAvatar(manifest = manifest, size = 38.dp)
                 Text(
-                    text = manifest.description.ifBlank { "Без описания" },
-                    color = du.textMuted,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    text = "v${manifest.version}",
+                    color = du.textDim,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = manifest.name,
+                color = du.textPrimary,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = manifest.description.ifBlank { "Без описания" },
+                color = du.textMuted,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = true)
+            )
             ConnectorActionButton(
                 active = active,
                 busy = busy,
@@ -420,11 +450,12 @@ private fun ConnectorActionButton(
     val background = if (active) du.bgCode else du.textPrimary
     val content = if (active) du.textMuted else du.bgPage
     Surface(
-        shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
         color = background,
         border = if (active) BorderStroke(1.dp, du.borderSubtle) else null,
         modifier = Modifier
-            .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
             .clickable(enabled = !busy) {
                 if (active) onDisconnectClick() else onConnectClick()
             }
@@ -434,40 +465,56 @@ private fun ConnectorActionButton(
             color = content,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp)
         )
     }
 }
 
 @Composable
-private fun ConnectorAvatar(manifest: ConnectorManifest) {
+private fun ConnectorAvatar(
+    manifest: ConnectorManifest,
+    size: Dp = 42.dp
+) {
     val du = MaterialTheme.deepUpgrade
-    val color = remember(manifest.id) {
-        ConnectorAvatarColors[abs(manifest.id.hashCode()) % ConnectorAvatarColors.size]
+    val iconRes = when (manifest.id.lowercase()) {
+        "github" -> R.drawable.ic_connector_github
+        "gmail" -> R.drawable.ic_connector_gmail
+        "google_calendar" -> R.drawable.ic_connector_google_calendar
+        "notion" -> R.drawable.ic_connector_notion
+        "open_meteo" -> R.drawable.ic_connector_open_meteo
+        "telegram" -> R.drawable.ic_connector_telegram
+        else -> null
     }
-    val initials = remember(manifest.name) {
-        manifest.name
-            .split(' ', '-', '_')
-            .filter { it.isNotBlank() }
-            .take(2)
-            .map { it.first().uppercaseChar() }
-            .joinToString("")
-            .ifBlank { "?" }
-    }
-    Box(
-        modifier = Modifier
-            .size(42.dp)
-            .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
-            .background(color.copy(alpha = if (du.isDark) 0.22f else 0.14f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = initials,
-            color = color,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold
+    val shape = RoundedCornerShape(ThemeTokens.RadiusMd)
+    if (iconRes != null) {
+        Image(
+            painter = painterResource(id = iconRes),
+            contentDescription = manifest.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(size)
+                .clip(shape)
         )
+    } else {
+        Surface(
+            modifier = Modifier.size(size),
+            shape = shape,
+            color = du.bgCode,
+            border = BorderStroke(1.dp, du.borderSubtle)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = AppIcons.Connectors,
+                    contentDescription = manifest.name,
+                    tint = du.textPrimary,
+                    modifier = Modifier.size(size * 0.52f)
+                )
+            }
+        }
     }
 }
 

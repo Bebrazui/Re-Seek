@@ -1,6 +1,8 @@
 ﻿package com.example.deepseekclient.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
@@ -8,10 +10,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -216,60 +217,68 @@ fun MessageBubble(
             val waitingForStream = isStreaming && !hasAnyContent
 
             Column(modifier = Modifier.fillMaxWidth()) {
-                AnimatedVisibility(
-                    visible = waitingForStream,
-                    enter = fadeIn(tween(240, easing = easeOut)) + expandVertically(tween(240, easing = easeOut)),
-                    exit = fadeOut(tween(220, easing = easeOut)) + shrinkVertically(tween(220, easing = easeOut))
-                ) {
-                    StencilProcessingLabel(text = "Обработка...")
-                }
+                AnimatedContent(
+                    targetState = waitingForStream,
+                    transitionSpec = {
+                        (fadeIn(tween(220, easing = easeOut)) togetherWith
+                            fadeOut(tween(120, easing = easeOut)))
+                            .using(SizeTransform(clip = false))
+                    },
+                    label = "streamStageTransition"
+                ) { isWaiting ->
+                    if (isWaiting) {
+                        StencilProcessingLabel(text = "Обработка...")
+                    } else {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            AnimatedVisibility(
+                                visible = message.thinking.isNotBlank(),
+                                enter = fadeIn(tween(220, easing = easeOut)),
+                                exit = fadeOut(tween(150))
+                            ) {
+                                CollapsibleSection(
+                                    title = "Ход рассуждений",
+                                    body = message.thinking,
+                                    expanded = showThinking,
+                                    onToggle = { showThinking = !showThinking }
+                                )
+                            }
 
-                AnimatedVisibility(
-                    visible = message.thinking.isNotBlank(),
-                    enter = fadeIn(tween(280, easing = easeOut)) + expandVertically(tween(260, easing = easeOut)),
-                    exit = fadeOut(tween(180))
-                ) {
-                    CollapsibleSection(
-                        title = "Ход рассуждений",
-                        body = message.thinking,
-                        expanded = showThinking,
-                        onToggle = { showThinking = !showThinking }
-                    )
-                }
+                            AnimatedVisibility(
+                                visible = message.searchSummary.isNotBlank(),
+                                enter = fadeIn(tween(220, easing = easeOut)),
+                                exit = fadeOut(tween(150))
+                            ) {
+                                CollapsibleSection(
+                                    title = "Результаты поиска",
+                                    body = message.searchSummary,
+                                    expanded = showSearch,
+                                    onToggle = { showSearch = !showSearch }
+                                )
+                            }
 
-                AnimatedVisibility(
-                    visible = message.searchSummary.isNotBlank(),
-                    enter = fadeIn(tween(280, easing = easeOut)) + expandVertically(tween(260, easing = easeOut)),
-                    exit = fadeOut(tween(180))
-                ) {
-                    CollapsibleSection(
-                        title = "Результаты поиска",
-                        body = message.searchSummary,
-                        expanded = showSearch,
-                        onToggle = { showSearch = !showSearch }
-                    )
-                }
+                            if (message.toolEvents.isNotEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    message.toolEvents.forEach { ev ->
+                                        ToolEventCard(ev)
+                                    }
+                                }
+                            }
 
-                if (message.toolEvents.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        message.toolEvents.forEach { ev ->
-                            ToolEventCard(ev)
-                        }
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = message.text.isNotBlank(),
-                    enter = fadeIn(tween(300, easing = easeOut)) + expandVertically(tween(260, easing = easeOut)),
-                    exit = fadeOut(tween(180))
-                ) {
-                    Column {
-                        if (message.thinking.isNotBlank() || message.searchSummary.isNotBlank() || message.toolEvents.isNotEmpty()) {
-                            Spacer(Modifier.height(6.dp))
-                        }
-                        SelectionContainer {
-                            MarkdownContent(text = message.text)
+                            if (message.text.isNotBlank()) {
+                                Column {
+                                    if (message.thinking.isNotBlank() || message.searchSummary.isNotBlank() || message.toolEvents.isNotEmpty()) {
+                                        Spacer(Modifier.height(6.dp))
+                                    }
+                                    if (isStreaming) {
+                                        MarkdownContent(text = message.text)
+                                    } else {
+                                        SelectionContainer {
+                                            MarkdownContent(text = message.text)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

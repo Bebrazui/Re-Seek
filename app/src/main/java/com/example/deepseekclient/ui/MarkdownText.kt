@@ -309,7 +309,7 @@ private fun parseInlineMarkdown(source: String, du: DeepUpgradePalette): Annotat
                         fontFamily = FontFamily.Monospace,
                         background = du.bgCode,
                         color = du.textPrimary,
-                        fontSize = 13.sp
+                        fontSize = 13.5.sp
                     )
                 )
                 append(" ${source.substring(i + 1, end)} ")

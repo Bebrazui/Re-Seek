@@ -1,8 +1,13 @@
 ﻿package com.example.deepseekclient.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -48,6 +53,7 @@ class DeepSeekTransport(
 ) {
     private val client = OkHttpClient.Builder()
         .cookieJar(cookieJar)
+        .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .callTimeout(0, TimeUnit.MILLISECONDS)
@@ -114,40 +120,59 @@ class SseDecoder {
 
 class SseStreamClient(private val transport: DeepSeekTransport) {
     suspend fun collect(request: Request, onEvent: (SseEvent) -> Unit) {
-        withContext(Dispatchers.IO) {
-            transport.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw response.toHttpStatusException()
-                val body = response.body ?: throw IOException("Empty response body")
-                val contentType = response.header("Content-Type").orEmpty()
-                android.util.Log.i(
-                    "DeepSeekSse",
-                    "${request.url.encodedPath} http=${response.code} contentType=$contentType"
-                )
-                if (!contentType.substringBefore(';').trim().equals("text/event-stream", ignoreCase = true)) {
-                    throw IOException("Expected text/event-stream, received ${contentType.ifBlank { "no Content-Type" }}")
-                }
-                val heartbeatSeconds = response.header("x-ds-sse-heartbeat-timeout-secs")
-                    ?.toLongOrNull()?.takeIf { it > 0 } ?: 10L
-                body.source().timeout().timeout(heartbeatSeconds, TimeUnit.SECONDS)
-                val decoder = SseDecoder()
-                var frames = 0
-                body.charStream().buffered().use { reader: BufferedReader ->
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        decoder.acceptLine(line)?.let { event ->
-                            frames++
-                            if (frames <= SSE_LOG_FRAME_LIMIT) {
-                                android.util.Log.i(
-                                    "DeepSeekSse",
-                                    "frame#$frames event=${event.event ?: "-"} data=${event.data.take(240)}"
-                                )
-                            }
-                            withContext(Dispatchers.Main) { onEvent(event) }
+        val call = transport.newCall(request)
+        val channel = Channel<SseEvent>(Channel.UNLIMITED)
+        coroutineScope {
+            val readerJob = launch(Dispatchers.IO) {
+                try {
+                    call.execute().use { response ->
+                        if (!response.isSuccessful) throw response.toHttpStatusException()
+                        val body = response.body ?: throw IOException("Empty response body")
+                        val contentType = response.header("Content-Type").orEmpty()
+                        android.util.Log.i(
+                            "DeepSeekSse",
+                            "${request.url.encodedPath} http=${response.code} contentType=$contentType"
+                        )
+                        if (!contentType.substringBefore(';').trim().equals("text/event-stream", ignoreCase = true)) {
+                            throw IOException("Expected text/event-stream, received ${contentType.ifBlank { "no Content-Type" }}")
                         }
+                        val heartbeatSeconds = response.header("x-ds-sse-heartbeat-timeout-secs")
+                            ?.toLongOrNull()?.takeIf { it > 0 } ?: 10L
+                        body.source().timeout().timeout(heartbeatSeconds, TimeUnit.SECONDS)
+                        val decoder = SseDecoder()
+                        var frames = 0
+                        body.charStream().buffered().use { reader: BufferedReader ->
+                            while (isActive) {
+                                val line = reader.readLine() ?: break
+                                decoder.acceptLine(line)?.let { event ->
+                                    frames++
+                                    if (frames <= SSE_LOG_FRAME_LIMIT) {
+                                        android.util.Log.i(
+                                            "DeepSeekSse",
+                                            "frame#$frames event=${event.event ?: "-"} data=${event.data.take(240)}"
+                                        )
+                                    }
+                                    channel.trySend(event)
+                                }
+                            }
+                            decoder.finish()
+                        }
+                        android.util.Log.i("DeepSeekSse", "${request.url.encodedPath} stream ended frames=$frames")
                     }
-                    decoder.finish()
+                    channel.close()
+                } catch (t: Throwable) {
+                    channel.close(t)
                 }
-                android.util.Log.i("DeepSeekSse", "${request.url.encodedPath} stream ended frames=$frames")
+            }
+            try {
+                withContext(Dispatchers.Main.immediate) {
+                    for (event in channel) {
+                        onEvent(event)
+                    }
+                }
+            } finally {
+                call.cancel()
+                readerJob.cancel()
             }
         }
     }

@@ -157,7 +157,7 @@ fun SplashOverlay(
                 }
 
                 Text(
-                    text = "DeepUpgrade",
+                    text = "Re:seek",
                     color = du.textMuted,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,

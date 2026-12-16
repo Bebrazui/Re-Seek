@@ -9,8 +9,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.ViewModelProvider
 import com.example.deepseekclient.ui.AuthScreen
 import com.example.deepseekclient.ui.ChatScreen
@@ -29,6 +33,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val isDark = viewModel.isDarkTheme
+            val baseDensity = LocalDensity.current
+            val scaledDensity = remember(baseDensity, viewModel.uiScale) {
+                Density(
+                    density = baseDensity.density * viewModel.uiScale,
+                    fontScale = baseDensity.fontScale
+                )
+            }
             SideEffect {
                 val barStyle = if (isDark) {
                     SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -38,7 +49,8 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
             }
 
-            DeepSeekTheme(darkTheme = isDark) {
+            CompositionLocalProvider(LocalDensity provides scaledDensity) {
+                DeepSeekTheme(darkTheme = isDark) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     val activeAccount = viewModel.account
                     if (activeAccount == null || !activeAccount.authenticated) {
@@ -66,6 +78,7 @@ class MainActivity : ComponentActivity() {
                         viewModel.dismissSplash()
                     }
                 }
+            }
             }
         }
     }

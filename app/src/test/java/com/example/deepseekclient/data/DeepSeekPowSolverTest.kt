@@ -26,6 +26,17 @@ class DeepSeekPowSolverTest {
         assertEquals(-1L, DeepSeekHashV1.solve("s", 1L, challengeHex, difficulty = 0L))
     }
 
+    @Test fun solvesParallelBatchAboveThreshold() {
+        val salt = "parallel-salt"
+        val expireAt = 1700001234L
+        val targetNonce = 9_123L
+        val digest = DeepSeekHashV1.digest("${salt}_${expireAt}_$targetNonce".toByteArray(Charsets.UTF_8))
+        val challengeHex = digest.joinToString("") { "%02x".format(it) }
+
+        val solved = DeepSeekHashV1.solve(salt, expireAt, challengeHex, difficulty = 12_000L)
+        assertEquals(targetNonce, solved)
+    }
+
     @Test fun solvesRealLiveGuestChallengeVector() {
         val solved = DeepSeekHashV1.solve(
             salt = "dc1b297e7bf27601f778",

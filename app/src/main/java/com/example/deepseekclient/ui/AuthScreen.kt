@@ -1,8 +1,11 @@
 package com.example.deepseekclient.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,29 +25,35 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.deepseekclient.data.AuthOperationResult
 import com.example.deepseekclient.data.CaptchaMethod
@@ -62,8 +71,7 @@ import java.util.Locale
 private enum class AuthTab(val title: String) {
     EMAIL("Почта"),
     PHONE("Телефон"),
-    SMS("Код SMS"),
-    REGISTER("Регистрация")
+    SMS("Код SMS")
 }
 
 @Composable
@@ -74,26 +82,25 @@ fun AuthScreen(
     onAuthenticated: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val colors = MaterialTheme.colorScheme
-    val initialShumei = shumeiStore.read()
+    val du = MaterialTheme.deepUpgrade
+    val initialShumei = remember { shumeiStore.read() }
 
     var selectedTab by rememberSaveable { mutableStateOf(AuthTab.EMAIL) }
+    var registerMode by rememberSaveable { mutableStateOf(false) }
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var areaCode by rememberSaveable { mutableStateOf("+7") }
     var mobile by rememberSaveable { mutableStateOf("") }
     var smsCode by rememberSaveable { mutableStateOf("") }
     var regCode by rememberSaveable { mutableStateOf("") }
-    var regRegion by rememberSaveable {
-        mutableStateOf(Locale.getDefault().country.ifBlank { "RU" })
-    }
+    val defaultRegion = remember { Locale.getDefault().country.ifBlank { "RU" } }
 
     var shumeiDeviceId by rememberSaveable {
         mutableStateOf(shumeiStore.sdkDeviceIdOrNull() ?: initialShumei.deviceId)
     }
     var shumeiRegion by rememberSaveable { mutableStateOf(initialShumei.region) }
     var shumeiRid by rememberSaveable { mutableStateOf(initialShumei.rid) }
-    var showShumeiSection by rememberSaveable { mutableStateOf(shumeiDeviceId.isBlank()) }
+    var sdkInitFailed by rememberSaveable { mutableStateOf(false) }
 
     var mfaSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var mfaChallenge by rememberSaveable { mutableStateOf<String?>(null) }
@@ -103,21 +110,27 @@ fun AuthScreen(
     var errorMsg by rememberSaveable { mutableStateOf<String?>(null) }
     var infoMsg by rememberSaveable { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        if (shumeiDeviceId.isBlank()) {
-            shumeiStore.initializeOfficialSdk()
-                .onSuccess { id ->
-                    shumeiDeviceId = id
-                    showShumeiSection = false
-                }
-                .onFailure { err ->
-                    errorMsg = err.message
-                }
-        }
-    }
-
     fun persistShumei() {
         shumeiStore.save(ShumeiState(shumeiDeviceId, shumeiRegion, shumeiRid))
+    }
+
+    suspend fun initShumeiSdkIfNeeded(force: Boolean = false) {
+        if (!force && shumeiDeviceId.isNotBlank()) return
+        sdkInitFailed = false
+        shumeiStore.initializeOfficialSdk()
+            .onSuccess { id ->
+                shumeiDeviceId = id
+                sdkInitFailed = false
+                persistShumei()
+            }
+            .onFailure { err ->
+                sdkInitFailed = shumeiDeviceId.isBlank()
+                if (sdkInitFailed) errorMsg = err.message ?: "Не удалось инициализировать защиту входа"
+            }
+    }
+
+    LaunchedEffect(Unit) {
+        initShumeiSdkIfNeeded(force = false)
     }
 
     fun handleLoginResult(result: DeepSeekLoginResult) {
@@ -128,12 +141,12 @@ fun AuthScreen(
             is DeepSeekLoginOutcome.MfaCodeRequired -> {
                 mfaSessionId = out.mfaSessionId
                 mfaChallenge = null
-                infoMsg = "Отправляем код подтверждения..."
+                infoMsg = "Отправляем код подтверждения…"
             }
             is DeepSeekLoginOutcome.MfaSignatureRequired -> {
                 mfaSessionId = out.mfaSessionId
                 mfaChallenge = out.mfaChallenge
-                infoMsg = "Подтвердите вход ключом устройства или кодом"
+                infoMsg = "Подтвердите вход устройством или одноразовым кодом"
             }
             is DeepSeekLoginOutcome.Rejected ->
                 errorMsg = out.message ?: "Ошибка входа (HTTP ${result.statusCode}, код ${out.bizCode ?: "-"})"
@@ -154,7 +167,11 @@ fun AuthScreen(
             busy = true
             errorMsg = null
             infoMsg = null
-            persistShumei()
+            if (shumeiDeviceId.isBlank()) {
+                initShumeiSdkIfNeeded(force = true)
+            } else {
+                persistShumei()
+            }
             try {
                 block()
             } catch (e: Exception) {
@@ -165,9 +182,28 @@ fun AuthScreen(
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = colors.background
+    suspend fun requestMfaCodeWithFallback(sessionId: String) {
+        val first = authRepo.createMfaVerificationCode(sessionId, CaptchaMethod.NONE)
+        val needsCaptcha = !first.successful && (
+            first.bizCode == 2 ||
+                first.message?.contains("RECAPTCHA", ignoreCase = true) == true ||
+                first.message?.contains("CAPTCHA", ignoreCase = true) == true
+            )
+        if (needsCaptcha) {
+            infoMsg = "Подтвердите проверку для отправки кода"
+            handleOpResult(
+                authRepo.createMfaVerificationCode(sessionId, CaptchaMethod.HCAPTCHA),
+                "Одноразовый код отправлен на почту или телефон"
+            )
+        } else {
+            handleOpResult(first, "Одноразовый код отправлен на почту или телефон")
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(du.bgPage)
     ) {
         Column(
             modifier = Modifier
@@ -175,25 +211,65 @@ fun AuthScreen(
                 .statusBarsPadding()
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom))
                 .verticalScroll(rememberScrollState())
-                .padding(ThemeTokens.SpacingLg),
-            verticalArrangement = Arrangement.spacedBy(ThemeTokens.SpacingMd)
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
-                text = "Вход в DeepSeek",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.onBackground
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AuthBrandMark()
+                Text(
+                    text = if (registerMode) "Создать аккаунт" else "Вход в Re:seek",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = du.textPrimary
+                )
+                Text(
+                    text = if (mfaSessionId != null) {
+                        "Подтверждение аккаунта DeepSeek"
+                    } else if (registerMode) {
+                        "Регистрация нового аккаунта DeepSeek"
+                    } else {
+                        "Используйте аккаунт DeepSeek"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = du.textMuted
+                )
+            }
+
+            Spacer(Modifier.height(20.dp))
 
             if (busy) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(
+                    color = du.textPrimary,
+                    trackColor = du.bgCode,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                )
+                Spacer(Modifier.height(12.dp))
             }
 
             errorMsg?.let { msg ->
-                StatusBanner(text = msg, isError = true)
+                AuthStatusBanner(text = msg, isError = true)
+                if (sdkInitFailed) {
+                    Spacer(Modifier.height(8.dp))
+                    AuthSecondaryButton(
+                        label = "Повторить инициализацию",
+                        enabled = !busy,
+                        onClick = { runTask { initShumeiSdkIfNeeded(force = true) } }
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
             }
+
             infoMsg?.let { msg ->
-                StatusBanner(text = msg, isError = false)
+                AuthStatusBanner(text = msg, isError = false)
+                Spacer(Modifier.height(12.dp))
             }
 
             val activeMfaSession = mfaSessionId
@@ -201,25 +277,10 @@ fun AuthScreen(
             LaunchedEffect(activeMfaSession) {
                 if (activeMfaSession != null && activeMfaChallenge == null && mfaOtpRequestedSession != activeMfaSession) {
                     mfaOtpRequestedSession = activeMfaSession
-                    runTask {
-                        val first = authRepo.createMfaVerificationCode(activeMfaSession, CaptchaMethod.NONE)
-                        val needsCaptcha = !first.successful && (
-                            first.bizCode == 2 ||
-                                first.message?.contains("RECAPTCHA", ignoreCase = true) == true ||
-                                first.message?.contains("CAPTCHA", ignoreCase = true) == true
-                            )
-                        if (needsCaptcha) {
-                            infoMsg = "Для отправки кода подтвердите hCaptcha"
-                            handleOpResult(
-                                authRepo.createMfaVerificationCode(activeMfaSession, CaptchaMethod.HCAPTCHA),
-                                "Одноразовый код отправлен на почту или телефон"
-                            )
-                        } else {
-                            handleOpResult(first, "Одноразовый код отправлен на почту или телефон")
-                        }
-                    }
+                    runTask { requestMfaCodeWithFallback(activeMfaSession) }
                 }
             }
+
             if (activeMfaSession != null) {
                 MfaCard(
                     hasChallenge = activeMfaChallenge != null,
@@ -232,21 +293,8 @@ fun AuthScreen(
                             handleLoginResult(authRepo.verifyMfaSignature(activeMfaSession, challenge))
                         }
                     },
-                    onSendCodeHCaptcha = {
-                        runTask {
-                            handleOpResult(
-                                authRepo.createMfaVerificationCode(activeMfaSession, CaptchaMethod.HCAPTCHA),
-                                "Одноразовый код отправлен"
-                            )
-                        }
-                    },
-                    onSendCodeShumei = {
-                        runTask {
-                            handleOpResult(
-                                authRepo.createMfaVerificationCode(activeMfaSession, CaptchaMethod.SHUMEI),
-                                "Одноразовый код отправлен"
-                            )
-                        }
+                    onResendCode = {
+                        runTask { requestMfaCodeWithFallback(activeMfaSession) }
                     },
                     onConfirmCode = {
                         runTask {
@@ -261,170 +309,208 @@ fun AuthScreen(
                     }
                 )
             } else {
-                ScrollableTabRow(
-                    selectedTabIndex = selectedTab.ordinal,
-                    containerColor = colors.surface,
-                    edgePadding = 0.dp
-                ) {
-                    AuthTab.entries.forEach { tab ->
-                        Tab(
-                            selected = selectedTab == tab,
-                            onClick = {
-                                selectedTab = tab
-                                errorMsg = null
-                                infoMsg = null
-                            },
-                            text = { Text(tab.title) }
-                        )
-                    }
-                }
-
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(ThemeTokens.RadiusLg),
-                    color = colors.surface,
-                    border = BorderStroke(1.dp, colors.outline)
+                    shape = RoundedCornerShape(ThemeTokens.RadiusXl),
+                    color = du.bgSurface,
+                    border = BorderStroke(1.dp, du.borderSubtle)
                 ) {
                     Column(
-                        modifier = Modifier.padding(ThemeTokens.SpacingLg),
-                        verticalArrangement = Arrangement.spacedBy(ThemeTokens.SpacingMd)
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        when (selectedTab) {
-                            AuthTab.EMAIL -> {
-                                OutlinedTextField(
-                                    value = email,
-                                    onValueChange = { email = it },
-                                    label = { Text("Электронная почта") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
-                                    value = password,
-                                    onValueChange = { password = it },
-                                    label = { Text("Пароль") },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Button(
-                                    onClick = {
-                                        runTask {
-                                            handleLoginResult(authRepo.loginEmailPassword(email.trim(), password))
-                                        }
-                                    },
-                                    enabled = !busy && email.isNotBlank() && password.isNotBlank(),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Войти")
+                        if (!registerMode) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                                    .background(du.bgCode)
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                AuthTab.entries.forEach { tab ->
+                                    val selected = selectedTab == tab
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
+                                            .background(if (selected) du.bgSurfaceSub else du.bgCode)
+                                            .clickable {
+                                                selectedTab = tab
+                                                errorMsg = null
+                                                infoMsg = null
+                                            }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = tab.title,
+                                            color = if (selected) du.textPrimary else du.textMuted,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
 
-                            AuthTab.PHONE -> {
-                                PhoneRow(
-                                    areaCode = areaCode,
-                                    onAreaCodeChange = { areaCode = it },
-                                    mobile = mobile,
-                                    onMobileChange = { mobile = it }
-                                )
-                                OutlinedTextField(
-                                    value = password,
-                                    onValueChange = { password = it },
-                                    label = { Text("Пароль") },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Button(
-                                    onClick = {
-                                        runTask {
-                                            handleLoginResult(
-                                                authRepo.loginPhonePassword(
-                                                    mobile = mobile.trim(),
-                                                    password = password,
-                                                    areaCode = areaCode.trim().ifBlank { null }
+                            when (selectedTab) {
+                                AuthTab.EMAIL -> {
+                                    AuthTextField(
+                                        value = email,
+                                        onValueChange = { email = it },
+                                        placeholder = "Электронная почта",
+                                        keyboardType = KeyboardType.Email,
+                                        imeAction = ImeAction.Next
+                                    )
+                                    AuthTextField(
+                                        value = password,
+                                        onValueChange = { password = it },
+                                        placeholder = "Пароль",
+                                        isPassword = true,
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Done
+                                    )
+                                    AuthPrimaryButton(
+                                        label = "Войти",
+                                        enabled = !busy && email.isNotBlank() && password.isNotBlank(),
+                                        onClick = {
+                                            runTask {
+                                                handleLoginResult(authRepo.loginEmailPassword(email.trim(), password))
+                                            }
+                                        }
+                                    )
+                                }
+
+                                AuthTab.PHONE -> {
+                                    PhoneRow(
+                                        areaCode = areaCode,
+                                        onAreaCodeChange = { areaCode = it },
+                                        mobile = mobile,
+                                        onMobileChange = { mobile = it }
+                                    )
+                                    AuthTextField(
+                                        value = password,
+                                        onValueChange = { password = it },
+                                        placeholder = "Пароль",
+                                        isPassword = true,
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Done
+                                    )
+                                    AuthPrimaryButton(
+                                        label = "Войти",
+                                        enabled = !busy && mobile.isNotBlank() && password.isNotBlank(),
+                                        onClick = {
+                                            runTask {
+                                                handleLoginResult(
+                                                    authRepo.loginPhonePassword(
+                                                        mobile = mobile.trim(),
+                                                        password = password,
+                                                        areaCode = areaCode.trim().ifBlank { null }
+                                                    )
                                                 )
-                                            )
+                                            }
                                         }
-                                    },
-                                    enabled = !busy && mobile.isNotBlank() && password.isNotBlank(),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Войти")
+                                    )
                                 }
-                            }
 
-                            AuthTab.SMS -> {
-                                PhoneRow(
-                                    areaCode = areaCode,
-                                    onAreaCodeChange = { areaCode = it },
-                                    mobile = mobile,
-                                    onMobileChange = { mobile = it }
-                                )
-                                OutlinedButton(
-                                    onClick = {
-                                        runTask {
-                                            val payload = CreateSmsCodePayload(
-                                                mobileNumber = "${areaCode.trim()}${mobile.trim()}",
-                                                ticket = null,
-                                                locale = "ru",
-                                                shumei = ShumeiVerification(shumeiRegion.ifBlank { "GLOBAL" }, shumeiRid),
-                                                hcaptchaToken = "",
-                                                deviceId = "",
-                                                scenario = "login"
-                                            )
-                                            handleOpResult(
-                                                authRepo.createSmsVerificationCode(payload),
-                                                "SMS-код запрошен"
-                                            )
-                                        }
-                                    },
-                                    enabled = !busy && mobile.isNotBlank(),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Отправить код в SMS")
-                                }
-                                OutlinedTextField(
-                                    value = smsCode,
-                                    onValueChange = { smsCode = it },
-                                    label = { Text("Код из SMS") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Button(
-                                    onClick = {
-                                        runTask {
-                                            handleLoginResult(
-                                                authRepo.loginBySms(
-                                                    mobileNumber = mobile.trim(),
-                                                    smsVerificationCode = smsCode.trim(),
-                                                    areaCode = areaCode.trim().ifBlank { null }
+                                AuthTab.SMS -> {
+                                    PhoneRow(
+                                        areaCode = areaCode,
+                                        onAreaCodeChange = { areaCode = it },
+                                        mobile = mobile,
+                                        onMobileChange = { mobile = it }
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AuthTextField(
+                                            value = smsCode,
+                                            onValueChange = { smsCode = it },
+                                            placeholder = "Код из SMS",
+                                            keyboardType = KeyboardType.Number,
+                                            imeAction = ImeAction.Done,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        AuthSecondaryButton(
+                                            label = "Отправить",
+                                            enabled = !busy && mobile.isNotBlank(),
+                                            fillWidth = false,
+                                            onClick = {
+                                                runTask {
+                                                    val verification = if (shumeiRid.isBlank() && onRequestShumeiCaptcha != null) {
+                                                        runCatching {
+                                                            onRequestShumeiCaptcha(shumeiRegion.ifBlank { "GLOBAL" })
+                                                        }.onSuccess { verified ->
+                                                            shumeiRegion = verified.region
+                                                            shumeiRid = verified.rid
+                                                            persistShumei()
+                                                        }.getOrNull()
+                                                    } else null
+                                                    val payload = CreateSmsCodePayload(
+                                                        mobileNumber = "${areaCode.trim()}${mobile.trim()}",
+                                                        ticket = null,
+                                                        locale = "ru",
+                                                        shumei = verification ?: ShumeiVerification(
+                                                            shumeiRegion.ifBlank { "GLOBAL" },
+                                                            shumeiRid
+                                                        ),
+                                                        hcaptchaToken = "",
+                                                        deviceId = shumeiDeviceId,
+                                                        scenario = "login"
+                                                    )
+                                                    handleOpResult(
+                                                        authRepo.createSmsVerificationCode(payload),
+                                                        "SMS-код отправлен"
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    }
+                                    AuthPrimaryButton(
+                                        label = "Войти по коду",
+                                        enabled = !busy && mobile.isNotBlank() && smsCode.isNotBlank(),
+                                        onClick = {
+                                            runTask {
+                                                handleLoginResult(
+                                                    authRepo.loginBySms(
+                                                        mobileNumber = mobile.trim(),
+                                                        smsVerificationCode = smsCode.trim(),
+                                                        areaCode = areaCode.trim().ifBlank { null }
+                                                    )
                                                 )
-                                            )
+                                            }
                                         }
-                                    },
-                                    enabled = !busy && mobile.isNotBlank() && smsCode.isNotBlank(),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Войти по коду")
+                                    )
                                 }
                             }
-
-                            AuthTab.REGISTER -> {
-                                OutlinedTextField(
-                                    value = email,
-                                    onValueChange = { email = it },
-                                    label = { Text("Электронная почта") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
+                        } else {
+                            AuthTextField(
+                                value = email,
+                                onValueChange = { email = it },
+                                placeholder = "Электронная почта",
+                                keyboardType = KeyboardType.Email,
+                                imeAction = ImeAction.Next
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AuthTextField(
+                                    value = regCode,
+                                    onValueChange = { regCode = it },
+                                    placeholder = "Код из письма",
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Next,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                OutlinedTextField(
-                                    value = regRegion,
-                                    onValueChange = { regRegion = it },
-                                    label = { Text("Код страны") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedButton(
+                                AuthSecondaryButton(
+                                    label = "Отправить",
+                                    enabled = !busy && email.isNotBlank(),
+                                    fillWidth = false,
                                     onClick = {
                                         runTask {
                                             handleOpResult(
@@ -432,172 +518,202 @@ fun AuthScreen(
                                                 "Код отправлен на почту"
                                             )
                                         }
-                                    },
-                                    enabled = !busy && email.isNotBlank(),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Получить код на почту")
-                                }
-                                OutlinedTextField(
-                                    value = regCode,
-                                    onValueChange = { regCode = it },
-                                    label = { Text("Код из письма") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
+                                    }
                                 )
-                                OutlinedTextField(
-                                    value = password,
-                                    onValueChange = { password = it },
-                                    label = { Text("Пароль") },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Button(
-                                    onClick = {
-                                        runTask {
-                                            val reg = EmailRegistration(
-                                                region = regRegion.trim().ifBlank { "RU" },
-                                                locale = "ru",
-                                                deviceId = shumeiDeviceId.trim(),
-                                                email = email.trim(),
-                                                emailVerificationCode = regCode.trim(),
-                                                password = password
-                                            )
-                                            handleOpResult(
-                                                authRepo.registerEmail(reg),
-                                                "Аккаунт создан, теперь можно войти"
-                                            ) {
-                                                selectedTab = AuthTab.EMAIL
-                                            }
-                                        }
-                                    },
-                                    enabled = !busy && email.isNotBlank() && regCode.isNotBlank() && password.isNotBlank(),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Зарегистрироваться")
-                                }
                             }
-                        }
-                    }
-                }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(ThemeTokens.RadiusLg),
-                color = colors.surface,
-                border = BorderStroke(1.dp, colors.outline)
-            ) {
-                Column(modifier = Modifier.padding(ThemeTokens.SpacingMd)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showShumeiSection = !showShumeiSection },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Параметры Shumei",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.onSurface
-                        )
-                        Icon(
-                            imageVector = if (showShumeiSection) AppIcons.ExpandLess else AppIcons.ExpandMore,
-                            contentDescription = "Параметры Shumei",
-                            tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(ThemeTokens.IconMd)
-                        )
-                    }
-                    if (showShumeiSection) {
-                        Spacer(Modifier.height(ThemeTokens.SpacingSm))
-                        Text(
-                            text = if (shumeiStore.sdkDeviceIdOrNull() != null) {
-                                "Официальный Shumei SDK активен; идентификатор получен автоматически."
-                            } else {
-                                "Идентификатор запрашивается через Shumei SDK; при сбое можно ввести вручную."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(ThemeTokens.SpacingSm))
-                        OutlinedButton(
-                            onClick = {
-                                runTask {
-                                    shumeiStore.initializeOfficialSdk()
-                                        .onSuccess { id ->
-                                            shumeiDeviceId = id
-                                            infoMsg = "Получен Shumei ID через SDK"
-                                        }
-                                        .onFailure { err ->
-                                            errorMsg = err.message ?: "Ошибка Shumei SDK"
-                                        }
-                                }
-                            },
-                            enabled = !busy,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Получить Shumei ID через SDK")
-                        }
-                        Spacer(Modifier.height(ThemeTokens.SpacingSm))
-                        OutlinedTextField(
-                            value = shumeiDeviceId,
-                            onValueChange = {
-                                shumeiDeviceId = it
-                                persistShumei()
-                            },
-                            label = { Text("Shumei device ID") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(ThemeTokens.SpacingSm))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(ThemeTokens.SpacingSm)
-                        ) {
-                            OutlinedTextField(
-                                value = shumeiRegion,
-                                onValueChange = {
-                                    shumeiRegion = it
-                                    persistShumei()
-                                },
-                                label = { Text("Регион") },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.35f)
+                            AuthTextField(
+                                value = password,
+                                onValueChange = { password = it },
+                                placeholder = "Пароль",
+                                isPassword = true,
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done
                             )
-                            OutlinedTextField(
-                                value = shumeiRid,
-                                onValueChange = {
-                                    shumeiRid = it
-                                    persistShumei()
-                                },
-                                label = { Text("Shumei rid") },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.65f)
-                            )
-                        }
-                        if (onRequestShumeiCaptcha != null) {
-                            Spacer(Modifier.height(ThemeTokens.SpacingSm))
-                            OutlinedButton(
+                            AuthPrimaryButton(
+                                label = "Создать аккаунт",
+                                enabled = !busy && email.isNotBlank() && regCode.isNotBlank() && password.isNotBlank(),
                                 onClick = {
                                     runTask {
-                                        val verified = onRequestShumeiCaptcha(shumeiRegion.ifBlank { "GLOBAL" })
-                                        shumeiRegion = verified.region
-                                        shumeiRid = verified.rid
-                                        persistShumei()
-                                        infoMsg = "Получен rid проверки Shumei"
+                                        val reg = EmailRegistration(
+                                            region = defaultRegion,
+                                            locale = "ru",
+                                            deviceId = shumeiDeviceId.trim(),
+                                            email = email.trim(),
+                                            emailVerificationCode = regCode.trim(),
+                                            password = password
+                                        )
+                                        handleOpResult(
+                                            authRepo.registerEmail(reg),
+                                            "Аккаунт создан, теперь можно войти"
+                                        ) {
+                                            registerMode = false
+                                            selectedTab = AuthTab.EMAIL
+                                        }
                                     }
-                                },
-                                enabled = !busy,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Пройти капчу Shumei")
-                            }
+                                }
+                            )
                         }
                     }
                 }
+
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    text = if (registerMode) "Уже есть аккаунт? Войти" else "Нет аккаунта? Зарегистрироваться",
+                    color = du.textMuted,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                        .clickable(enabled = !busy) {
+                            registerMode = !registerMode
+                            errorMsg = null
+                            infoMsg = null
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun AuthBrandMark() {
+    val du = MaterialTheme.deepUpgrade
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(ThemeTokens.RadiusLg))
+            .background(du.bgSurface)
+            .padding(11.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val sx = size.width / 19.83f
+            val sy = size.height / 23.23f
+            val path = Path().apply {
+                moveTo(1.983f * sx, 1.983f * sy)
+                lineTo(1.983f * sx, 13.315f * sy)
+                cubicTo(1.983f * sx, 17.696f * sy, 5.534f * sx, 21.247f * sy, 9.915f * sx, 21.247f * sy)
+                cubicTo(14.296f * sx, 21.247f * sy, 17.847f * sx, 17.696f * sy, 17.847f * sx, 13.315f * sy)
+                lineTo(17.847f * sx, 6.516f * sy)
+                cubicTo(17.847f * sx, 4.012f * sy, 15.818f * sx, 1.983f * sy, 13.315f * sx, 1.983f * sy)
+                cubicTo(10.811f * sx, 1.983f * sy, 8.782f * sx, 4.012f * sy, 8.782f * sx, 6.516f * sy)
+                lineTo(8.782f * sx, 12.182f * sy)
+            }
+            drawPath(
+                path = path,
+                color = du.textPrimary,
+                style = Stroke(width = 3.4f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    isPassword: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next
+) {
+    val du = MaterialTheme.deepUpgrade
+    var focused by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+        color = du.bgCode,
+        border = BorderStroke(1.dp, if (focused) du.borderFocus else du.borderSubtle),
+        modifier = modifier
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    color = du.textDim,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
+                cursorBrush = SolidColor(du.textPrimary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focused = it.isFocused }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthPrimaryButton(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val du = MaterialTheme.deepUpgrade
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+            .background(du.textPrimary.copy(alpha = if (enabled) 1f else 0.35f))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = du.bgPage,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun AuthSecondaryButton(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    fillWidth: Boolean = true
+) {
+    val du = MaterialTheme.deepUpgrade
+    Surface(
+        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+        color = du.bgSurfaceSub,
+        border = BorderStroke(1.dp, du.borderSubtle),
+        modifier = modifier
+            .let { if (fillWidth) it.fillMaxWidth() else it }
+            .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                color = if (enabled) du.textPrimary else du.textDim,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
@@ -611,21 +727,23 @@ private fun PhoneRow(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(ThemeTokens.SpacingSm)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        OutlinedTextField(
+        AuthTextField(
             value = areaCode,
             onValueChange = onAreaCodeChange,
-            label = { Text("Код") },
-            singleLine = true,
-            modifier = Modifier.weight(0.3f)
+            placeholder = "+7",
+            keyboardType = KeyboardType.Phone,
+            imeAction = ImeAction.Next,
+            modifier = Modifier.weight(0.26f)
         )
-        OutlinedTextField(
+        AuthTextField(
             value = mobile,
             onValueChange = onMobileChange,
-            label = { Text("Номер телефона") },
-            singleLine = true,
-            modifier = Modifier.weight(0.7f)
+            placeholder = "Номер телефона",
+            keyboardType = KeyboardType.Phone,
+            imeAction = ImeAction.Next,
+            modifier = Modifier.weight(0.74f)
         )
     }
 }
@@ -637,92 +755,88 @@ private fun MfaCard(
     onCodeChange: (String) -> Unit,
     busy: Boolean,
     onVerifySignature: () -> Unit,
-    onSendCodeHCaptcha: () -> Unit,
-    onSendCodeShumei: () -> Unit,
+    onResendCode: () -> Unit,
     onConfirmCode: () -> Unit,
     onBack: () -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
+    val du = MaterialTheme.deepUpgrade
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(ThemeTokens.RadiusLg),
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.outline)
+        shape = RoundedCornerShape(ThemeTokens.RadiusXl),
+        color = du.bgSurface,
+        border = BorderStroke(1.dp, du.borderSubtle)
     ) {
         Column(
-            modifier = Modifier.padding(ThemeTokens.SpacingLg),
-            verticalArrangement = Arrangement.spacedBy(ThemeTokens.SpacingMd)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Двухфакторная проверка",
+                text = "Подтверждение входа",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = colors.onSurface
+                color = du.textPrimary
             )
             if (hasChallenge) {
-                Button(
-                    onClick = onVerifySignature,
+                AuthSecondaryButton(
+                    label = "Подтвердить ключом устройства",
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Подтвердить ключом устройства")
-                }
+                    onClick = onVerifySignature
+                )
             }
-            OutlinedButton(
-                onClick = onSendCodeHCaptcha,
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Отправить код с hCaptcha")
-            }
-            TextButton(
-                onClick = onSendCodeShumei,
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Отправить код с Shumei")
-            }
-            OutlinedTextField(
+            AuthTextField(
                 value = code,
                 onValueChange = onCodeChange,
-                label = { Text("Код подтверждения") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                placeholder = "Код подтверждения",
+                keyboardType = KeyboardType.Number,
+                imeAction = ImeAction.Done
+            )
+            AuthPrimaryButton(
+                label = "Подтвердить",
+                enabled = !busy && code.isNotBlank(),
+                onClick = onConfirmCode
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(ThemeTokens.SpacingSm)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onBack, enabled = !busy) {
-                    Text("Назад")
-                }
-                Spacer(Modifier.width(ThemeTokens.SpacingSm))
-                Button(
-                    onClick = onConfirmCode,
-                    enabled = !busy && code.isNotBlank(),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Подтвердить")
-                }
+                Text(
+                    text = "Назад",
+                    color = du.textMuted,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                        .clickable(enabled = !busy, onClick = onBack)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                )
+                Text(
+                    text = "Отправить код ещё раз",
+                    color = du.textMuted,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                        .clickable(enabled = !busy, onClick = onResendCode)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun StatusBanner(text: String, isError: Boolean) {
-    val colors = MaterialTheme.colorScheme
+private fun AuthStatusBanner(text: String, isError: Boolean) {
+    val du = MaterialTheme.deepUpgrade
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(ThemeTokens.RadiusMd),
-        color = colors.surface,
-        border = BorderStroke(1.dp, if (isError) colors.error else ThemeTokens.Success)
+        color = du.bgSurface,
+        border = BorderStroke(1.dp, if (isError) du.accentDanger else du.accentOk)
     ) {
         Text(
             text = text,
-            color = if (isError) colors.error else ThemeTokens.Success,
+            color = if (isError) du.accentDanger else du.accentOk,
             style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(ThemeTokens.SpacingMd)
+            modifier = Modifier.padding(12.dp)
         )
     }
 }

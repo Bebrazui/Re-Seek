@@ -57,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -70,7 +71,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -187,22 +187,47 @@ fun ChatScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(viewModel.messages.size) {
-        if (viewModel.messages.isNotEmpty()) {
-            listState.scrollToItem(viewModel.messages.lastIndex)
+    var autoFollowBottom by remember { mutableStateOf(true) }
+
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()
+            val nearBottom = if (total == 0 || lastVisible == null) {
+                true
+            } else {
+                lastVisible.index >= total - 1 &&
+                    (lastVisible.offset + lastVisible.size) <= (info.viewportEndOffset + 80)
+            }
+            Triple(listState.isScrollInProgress, nearBottom, !listState.canScrollForward)
+        }.collect { (scrolling, nearBottom, atEnd) ->
+            if (scrolling && !nearBottom) {
+                autoFollowBottom = false
+            } else if (atEnd) {
+                autoFollowBottom = true
+            }
         }
     }
 
-    LaunchedEffect(viewModel.streaming) {
-        if (viewModel.streaming) {
-            while (viewModel.streaming) {
-                if (viewModel.messages.isNotEmpty()) {
-                    listState.scrollToItem(viewModel.messages.lastIndex)
-                }
-                delay(90)
-            }
-            if (viewModel.messages.isNotEmpty()) {
-                listState.scrollToItem(viewModel.messages.lastIndex)
+    LaunchedEffect(viewModel.messages.size) {
+        if (viewModel.messages.isNotEmpty()) {
+            autoFollowBottom = true
+            listState.scrollToItem(viewModel.messages.size)
+        }
+    }
+
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val last = viewModel.messages.lastOrNull()
+            Triple(
+                viewModel.messages.size,
+                (last?.text?.length ?: 0) + (last?.thinking?.length ?: 0) + (last?.searchSummary?.length ?: 0),
+                last?.toolEvents?.size ?: 0
+            )
+        }.collect { (count, _, _) ->
+            if (count > 0 && autoFollowBottom) {
+                listState.scrollToItem(count)
             }
         }
     }
@@ -509,7 +534,10 @@ fun ChatScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                itemsIndexed(viewModel.messages) { index, message ->
+                                itemsIndexed(
+                                    items = viewModel.messages,
+                                    key = { index, _ -> "msg_$index" }
+                                ) { index, message ->
                                     MessageBubble(
                                         message = message,
                                         isStreaming = viewModel.streaming && index == viewModel.activeAssistantIndex,
@@ -524,12 +552,15 @@ fun ChatScreen(
                                         onFeedback = { type -> viewModel.sendFeedback(index, type) }
                                     )
                                 }
+                                item(key = "bottom_anchor") {
+                                    Box(modifier = Modifier.fillMaxWidth().size(1.dp))
+                                }
                             }
                         }
 
                         DeepUpgradeComposer(
                             prompt = viewModel.prompt,
-                            onPromptChange = { viewModel.prompt = it },
+                            onPromptChange = viewModel::onPromptChanged,
                             attachments = viewModel.attachments,
                             onRemoveAttachment = viewModel::removeAttachment,
                             onOpenAttachSheet = { showAttachSheet = true },
@@ -567,7 +598,8 @@ fun ChatScreen(
                 initialPhotoPickerMode = viewModel.photoPickerMode,
                 initialFilePickerMode = viewModel.filePickerMode,
                 initialCustomPickers = viewModel.customPickers,
-                onSave = { autoApprove, timeoutSec, language, memory, photoMode, fileMode, pickers ->
+                initialUiScale = viewModel.uiScale,
+                onSave = { autoApprove, timeoutSec, language, memory, photoMode, fileMode, pickers, uiScale ->
                     viewModel.saveSettings(
                         autoApprove = autoApprove,
                         timeoutSec = timeoutSec,
@@ -575,7 +607,8 @@ fun ChatScreen(
                         memory = memory,
                         photoMode = photoMode,
                         fileMode = fileMode,
-                        pickers = pickers
+                        pickers = pickers,
+                        uiScale = uiScale
                     )
                     showSettingsDialog = false
                 },

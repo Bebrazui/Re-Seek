@@ -10,6 +10,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +100,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         private set
     var isDarkTheme by mutableStateOf(container.uiPrefs.isDarkTheme())
         private set
+    var uiScale by mutableFloatStateOf(container.uiPrefs.uiScale())
+        private set
     var showSplash by mutableStateOf(true)
         private set
 
@@ -186,6 +189,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var calibratedWindowTokens: Float = DEFAULT_CONTEXT_WINDOW_TOKENS
     private var calibratedCharsPerToken: Float = DEFAULT_CHARS_PER_TOKEN
     private var sessionsLoadedOnce = false
+    private var prefetchedSession: ChatSession? = null
+    private var prefetchedSessionAtMs: Long = 0L
+    private var sessionPrefetchDeferred: CompletableDeferred<ChatSession?>? = null
 
     init {
         refreshConnectors()
@@ -201,8 +207,50 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }
             if (account?.authenticated == true && !sessionsLoadedOnce) {
                 loadSessionsPage(append = false)
+                warmupChatPipeline()
             }
         }
+    }
+
+    fun onPromptChanged(newPrompt: String) {
+        val wasBlank = prompt.isBlank()
+        prompt = newPrompt
+        if (wasBlank && newPrompt.isNotBlank() && !streaming && account?.authenticated == true) {
+            warmupChatPipeline()
+        }
+    }
+
+    private fun warmupChatPipeline() {
+        if (account?.authenticated != true) return
+        viewModelScope.launch { chatRepo.prewarmProof() }
+        if (session == null) prefetchEmptySessionIfNeeded()
+    }
+
+    private fun prefetchEmptySessionIfNeeded() {
+        if (account?.authenticated != true || session != null) return
+        val fresh = prefetchedSession != null &&
+            (android.os.SystemClock.elapsedRealtime() - prefetchedSessionAtMs) < SESSION_PREFETCH_TTL_MS
+        if (fresh || sessionPrefetchDeferred != null) return
+        val deferred = CompletableDeferred<ChatSession?>()
+        sessionPrefetchDeferred = deferred
+        viewModelScope.launch {
+            val created = runCatching { chatRepo.createSession() }.getOrNull()
+            if (created != null && session == null && sessionPrefetchDeferred === deferred) {
+                prefetchedSession = created
+                prefetchedSessionAtMs = android.os.SystemClock.elapsedRealtime()
+            }
+            if (sessionPrefetchDeferred === deferred) {
+                sessionPrefetchDeferred = null
+            }
+            deferred.complete(created)
+        }
+    }
+
+    private fun clearPrefetchedSession() {
+        prefetchedSession = null
+        prefetchedSessionAtMs = 0L
+        sessionPrefetchDeferred?.cancel()
+        sessionPrefetchDeferred = null
     }
 
     fun dismissSplash() {
@@ -281,9 +329,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         memory: String,
         photoMode: String,
         fileMode: String,
-        pickers: List<CustomPickerConfig>
+        pickers: List<CustomPickerConfig>,
+        uiScale: Float
     ) {
         val clampedTimeout = timeoutSec.coerceIn(5, 600)
+        val clampedScale = uiScale.coerceIn(0.80f, 1.25f)
         val cleanLang = language.trim()
         autoApproveCommands = autoApprove
         agentAutoApprove = autoApprove
@@ -293,6 +343,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         photoPickerMode = photoMode
         filePickerMode = fileMode
         customPickers = pickers
+        this.uiScale = clampedScale
         container.uiPrefs.setAgentAutoApprove(autoApprove)
         container.uiPrefs.setAgentTimeoutSec(clampedTimeout)
         container.uiPrefs.setResponseLanguage(cleanLang)
@@ -300,6 +351,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         container.uiPrefs.setPhotoPickerMode(photoMode)
         container.uiPrefs.setFilePickerMode(fileMode)
         container.uiPrefs.setCustomPickers(pickers)
+        container.uiPrefs.setUiScale(clampedScale)
     }
 
     private data class StagedAttachment(val alpinePath: String, val file: File)
@@ -549,12 +601,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         account = authRepo.currentSession()
         viewModelScope.launch { runCatching { container.hifClient.refreshIfExpired() } }
         loadSessionsPage(append = false)
+        warmupChatPipeline()
     }
 
     fun logout() {
         stopLiveMode()
         activeJob?.cancel()
         stopUsageTicker()
+        clearPrefetchedSession()
         viewModelScope.launch {
             runCatching { authRepo.logout() }
             messages.clear()
@@ -636,6 +690,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun deleteAllSessions() {
+        clearPrefetchedSession()
         viewModelScope.launch {
             runCatching {
                 if (chatRepo.deleteAllSessions()) {
@@ -662,6 +717,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         resetTokenTracking()
         streamStageOverride = ""
         updateUsageMetrics()
+        warmupChatPipeline()
     }
 
     fun loadSessionHistory(sessionId: String) {
@@ -674,6 +730,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         contextHeaderSent = true
         liveDirectiveSent = false
         agentAutoApprove = autoApproveCommands
+        viewModelScope.launch { chatRepo.prewarmProof() }
         viewModelScope.launch {
             errorText = null
             try {
@@ -958,6 +1015,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 stopUsageTicker()
                 updateUsageMetrics()
                 loadSessionsPage(append = false)
+                viewModelScope.launch { chatRepo.prewarmProof() }
             }
         }
     }
@@ -1089,13 +1147,42 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    private suspend fun ensureActiveSession(): ChatSession =
-        session ?: chatRepo.createSession().also { created ->
+    private suspend fun ensureActiveSession(): ChatSession {
+        session?.let { return it }
+        val cached = prefetchedSession
+        val fresh = cached != null &&
+            (android.os.SystemClock.elapsedRealtime() - prefetchedSessionAtMs) < SESSION_PREFETCH_TTL_MS
+        if (fresh && cached != null) {
+            prefetchedSession = null
+            prefetchedSessionAtMs = 0L
+            session = cached
+            if (sessionList.none { it.id == cached.id }) {
+                sessionList.add(0, cached)
+            }
+            return cached
+        }
+        prefetchedSession = null
+        prefetchedSessionAtMs = 0L
+        val pending = sessionPrefetchDeferred
+        if (pending != null) {
+            val awaited = runCatching { pending.await() }.getOrNull()
+            if (awaited != null) {
+                prefetchedSession = null
+                prefetchedSessionAtMs = 0L
+                session = awaited
+                if (sessionList.none { it.id == awaited.id }) {
+                    sessionList.add(0, awaited)
+                }
+                return awaited
+            }
+        }
+        return chatRepo.createSession().also { created ->
             session = created
             if (sessionList.none { it.id == created.id }) {
                 sessionList.add(0, created)
             }
         }
+    }
 
     private fun launchStream(
         userIndex: Int?,
@@ -1138,6 +1225,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 stopUsageTicker()
                 updateUsageMetrics()
                 loadSessionsPage(append = false)
+                viewModelScope.launch { chatRepo.prewarmProof() }
             }
         }
     }
@@ -1796,6 +1884,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         private const val DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000f
         private const val DEFAULT_CHARS_PER_TOKEN = 3.0f
         private const val MAX_AGENT_STEPS = 12
+        private const val SESSION_PREFETCH_TTL_MS = 10 * 60 * 1000L
 
         fun factory(container: AppContainer): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
