@@ -2,8 +2,8 @@
   "api": 1,
   "id": "open_meteo",
   "name": "Погода",
-  "version": "1.1.0",
-  "description": "Прогноз погоды по координатам без ключа API.",
+  "version": "1.2.0",
+  "description": "Поиск координат города и прогноз погоды через Open-Meteo без ключа API.",
   "category": "Данные",
   "recommended": true,
   "base_url": "https://api.open-meteo.com",
@@ -11,8 +11,42 @@
     "type": "none",
     "scopes": []
   },
-  "hosts": ["api.open-meteo.com"],
+  "hosts": ["api.open-meteo.com", "geocoding-api.open-meteo.com"],
   "tools": [
+    {
+      "name": "geocode",
+      "title": "Координаты города",
+      "description": "Находит широту и долготу населённого пункта по названию. Вызывай перед forecast, если координаты неизвестны.",
+      "risk": "read",
+      "params": {
+        "city": {"type": "string", "required": true, "description": "Название города, например Нижневартовск или Moscow"},
+        "count": {"type": "integer", "required": false, "default": "3", "description": "Максимум вариантов (1–5)"}
+      },
+      "request": {
+        "method": "GET",
+        "base_url": "https://geocoding-api.open-meteo.com",
+        "path": "/v1/search",
+        "query": {
+          "name": "{city}",
+          "count": "{count}",
+          "language": "ru",
+          "format": "json"
+        }
+      },
+      "response": {
+        "list_path": "results",
+        "fields": {
+          "name": "name",
+          "country": "country",
+          "admin1": "admin1",
+          "latitude": "latitude",
+          "longitude": "longitude",
+          "timezone": "timezone"
+        },
+        "max_items": 5,
+        "max_chars": 2500
+      }
+    },
     {
       "name": "forecast",
       "title": "Прогноз",

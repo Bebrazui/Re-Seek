@@ -6,6 +6,7 @@ import com.example.deepseekclient.data.AlpineShellRuntime
 import com.example.deepseekclient.data.AuthHumanVerificationProvider
 import com.example.deepseekclient.data.ChatProtocolAdapter
 import com.example.deepseekclient.data.ChatRepository
+import com.example.deepseekclient.data.ChatSearchIndexStore
 import com.example.deepseekclient.data.ClientHeaderContext
 import com.example.deepseekclient.data.DeepSeekAuthRepository
 import com.example.deepseekclient.data.DeepSeekAuthRequests
@@ -98,6 +99,7 @@ class AppContainer(val app: Application) {
     val connectorSecrets = ConnectorSecretStore(app)
     val connectorRuntime = ConnectorRuntime(app, connectorRepo, connectorSecrets)
     val memoryWorkspaceStore = MemoryWorkspaceStore(app)
+    val chatSearchIndex = ChatSearchIndexStore(app)
     val toolExecutor = AgentToolExecutor(alpineRuntime, connectorRuntime, memoryWorkspaceStore)
 }
 

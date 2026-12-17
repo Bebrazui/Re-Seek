@@ -2,7 +2,7 @@
 
 import org.json.JSONObject
 
-/** Server response shape recovered from l6a/n6a: data.chat_session / chat_sessions items. */
+/** Server response shape for `data.chat_session` / `chat_sessions` items. */
 data class ChatSession(
     val id: String,
     val title: String?,

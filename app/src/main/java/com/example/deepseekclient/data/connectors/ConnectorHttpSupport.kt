@@ -4,6 +4,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLDecoder
 import java.util.Base64
 
 /**
@@ -11,7 +12,7 @@ import java.util.Base64
  * Значения в query и path кодируются средствами OkHttp, в JSON-теле — экранируются.
  */
 object ConnectorTemplate {
-    private val PLACEHOLDER = Regex("\\{([A-Za-z0-9_.-]+)}")
+    private val PLACEHOLDER = Regex("\\{([A-Za-z0-9_.-]+)\\}")
 
     fun applyDefaults(tool: ConnectorTool, args: JSONObject): JSONObject {
         val copy = runCatching { JSONObject(args.toString()) }.getOrElse { JSONObject() }
@@ -88,7 +89,7 @@ object ConnectorTemplate {
  * так работают пути файлов (`src/main.kt`).
  */
 object ConnectorUrlBuilder {
-    private val WHOLE_PLACEHOLDER = Regex("^\\{([A-Za-z0-9_.-]+)}$")
+    private val WHOLE_PLACEHOLDER = Regex("^\\{([A-Za-z0-9_.-]+)\\}$")
 
     fun build(
         manifest: ConnectorManifest,
@@ -97,7 +98,8 @@ object ConnectorUrlBuilder {
         token: String?
     ): HttpUrl {
         val request = tool.request ?: error("У инструмента нет описания request")
-        val base = manifest.baseUrl.toHttpUrlOrNull()
+        val rawBaseUrl = request.baseUrl?.takeIf { it.isNotBlank() } ?: manifest.baseUrl
+        val base = rawBaseUrl.toHttpUrlOrNull()
             ?: error("В манифесте не задан корректный base_url")
         val extra = tokenMap(token)
         val builder = base.newBuilder()
@@ -109,7 +111,13 @@ object ConnectorUrlBuilder {
         if (!token.isNullOrBlank() && manifest.auth.location.equals("query", true)) {
             builder.addQueryParameter(manifest.auth.queryParam, token)
         }
-        return builder.build()
+        val built = builder.build()
+        val baseSegs = base.pathSegments.filter { it.isNotEmpty() }
+        val builtSegs = built.pathSegments.filter { it.isNotEmpty() }
+        if (builtSegs.size < baseSegs.size || builtSegs.subList(0, baseSegs.size) != baseSegs) {
+            throw IllegalArgumentException("Результирующий путь выходит за пределы base_url")
+        }
+        return built
     }
 
     fun headers(
@@ -121,10 +129,15 @@ object ConnectorUrlBuilder {
         val out = LinkedHashMap<String, String>()
         val extra = tokenMap(token)
         tool.request?.headers?.forEach { (name, template) ->
-            out[name] = ConnectorTemplate.render(template, args, extra)
+            val value = ConnectorTemplate.render(template, args, extra)
+            validateHeaderEntry(name, value)
+            out[name] = value
         }
         if (!token.isNullOrBlank() && manifest.auth.location.equals("header", true)) {
-            out[manifest.auth.header] = manifest.auth.prefix + token
+            val headerName = manifest.auth.header
+            val headerVal = manifest.auth.prefix + token
+            validateHeaderEntry(headerName, headerVal)
+            out[headerName] = headerVal
         }
         return out
     }
@@ -149,10 +162,42 @@ object ConnectorUrlBuilder {
             if (whole != null) {
                 val key = whole.groupValues[1]
                 val raw = extra[key] ?: ConnectorTemplate.valueToString(args.opt(key))
-                raw.split('/').filter { it.isNotEmpty() }.forEach { builder.addPathSegment(it) }
+                validateRawPathArgument(raw)
+                raw.split('/').filter { it.isNotEmpty() }.forEach { part ->
+                    validatePathSegment(part)
+                    builder.addPathSegment(part)
+                }
             } else {
-                builder.addPathSegment(ConnectorTemplate.render(segment, args, extra))
+                val rendered = ConnectorTemplate.render(segment, args, extra)
+                validateRawPathArgument(rendered)
+                validatePathSegment(rendered)
+                builder.addPathSegment(rendered)
             }
+        }
+    }
+
+    private fun validateRawPathArgument(raw: String) {
+        if (raw.indexOf('\\') >= 0 || raw.indexOf('\r') >= 0 || raw.indexOf('\n') >= 0 || raw.indexOf('\u0000') >= 0) {
+            throw IllegalArgumentException("Недопустимые символы в пути запроса")
+        }
+    }
+
+    private fun validatePathSegment(segment: String) {
+        val decoded = runCatching { URLDecoder.decode(segment, "UTF-8") }.getOrDefault(segment)
+        val check = decoded.trim()
+        if (check == "." || check == ".." || segment.trim() == "." || segment.trim() == ".." ||
+            decoded.contains('/') || decoded.contains('\\')
+        ) {
+            throw IllegalArgumentException("Запрещённый сегмент пути: $segment")
+        }
+    }
+
+    private fun validateHeaderEntry(name: String, value: String) {
+        if (name.isBlank() || name.any { it <= ' ' || it == '\u007F' || it > '\u007E' }) {
+            throw IllegalArgumentException("Недопустимое имя HTTP-заголовка")
+        }
+        if (value.any { (it < '\u0020' && it != '\t') || it >= '\u007F' }) {
+            throw IllegalArgumentException("Недопустимые символы в значении заголовка $name")
         }
     }
 

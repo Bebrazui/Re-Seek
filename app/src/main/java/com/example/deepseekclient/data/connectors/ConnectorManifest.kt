@@ -42,7 +42,8 @@ data class ConnectorRequest(
     val query: Map<String, String>,
     val headers: Map<String, String>,
     val body: String?,
-    val bodyArgs: Boolean
+    val bodyArgs: Boolean,
+    val baseUrl: String? = null
 )
 
 /**
@@ -69,7 +70,12 @@ data class ConnectorTool(
     val request: ConnectorRequest?,
     val response: ConnectorResponse
 ) {
-    val isWrite: Boolean get() = risk.equals("write", true)
+    val isWrite: Boolean
+        get() {
+            if (risk.equals("write", true)) return true
+            val method = request?.method?.trim()?.uppercase() ?: return false
+            return method !in setOf("GET", "HEAD")
+        }
     val executable: Boolean get() = request != null
 }
 
@@ -190,7 +196,8 @@ object ConnectorManifestParser {
             query = obj.stringMap("query"),
             headers = obj.stringMap("headers"),
             body = obj.optString("body").takeIf { it.isNotBlank() },
-            bodyArgs = obj.optBoolean("body_args", false)
+            bodyArgs = obj.optBoolean("body_args", false),
+            baseUrl = obj.optString("base_url").trim().takeIf { it.isNotBlank() }
         )
     }
 
@@ -257,7 +264,7 @@ object ConnectorManifestParser {
                     appendLine()
                     val query = if (request.query.isEmpty()) "" else
                         "?" + request.query.entries.joinToString("&") { "${it.key}=${it.value}" }
-                    val base = manifest.baseUrl.trimEnd('/')
+                    val base = (request.baseUrl ?: manifest.baseUrl).trimEnd('/')
                     appendLine("Запрос: `${request.method} $base${request.path}$query`")
                     if (request.body != null) {
                         appendLine()

@@ -105,6 +105,39 @@ class ChatHistoryMapperTest {
     }
 
     @Test
+    fun stripsVoiceLiveDirectiveAndSpeechMarkerFromUserTurn() {
+        val raw = listOf(
+            ChatHistoryMessage(
+                messageId = 12,
+                parentId = null,
+                role = "USER",
+                content = "[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ]\nПиши по делу.\n\n" +
+                    "[НАСТРОЙКИ ОТВЕТА]\nОтвечай строго на языке: Русский\n\n" +
+                    "[ГОЛОСОВОЙ LIVE-РЕЖИМ]\nПользователь говорит с тобой голосом.\n\n" +
+                    "[Речь пользователя]\nHello",
+                thinking = "",
+                searchSummary = "",
+                status = "FINISHED",
+                feedback = null
+            ),
+            ChatHistoryMessage(
+                messageId = 13,
+                parentId = 12,
+                role = "USER",
+                content = "[ГОЛОСОВОЙ LIVE-РЕЖИМ]\nОтвечай кратко.\n\n[Речь пользователя]\nПривет ещё раз",
+                thinking = "",
+                searchSummary = "",
+                status = "FINISHED",
+                feedback = null
+            )
+        )
+        val mapped = ChatHistoryMapper.toUiMessages(raw)
+        assertEquals(2, mapped.size)
+        assertEquals("Hello", mapped[0].text)
+        assertEquals("Привет ещё раз", mapped[1].text)
+    }
+
+    @Test
     fun roundTripsCustomPickerConfigs() {
         val original = listOf(
             CustomPickerConfig(

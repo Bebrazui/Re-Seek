@@ -1,5 +1,16 @@
 package com.example.deepseekclient.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -242,34 +253,53 @@ fun AuthScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            if (busy) {
-                LinearProgressIndicator(
-                    color = du.textPrimary,
-                    trackColor = du.bgCode,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp)
-                        .clip(RoundedCornerShape(1.dp))
-                )
-                Spacer(Modifier.height(12.dp))
-            }
-
-            errorMsg?.let { msg ->
-                AuthStatusBanner(text = msg, isError = true)
-                if (sdkInitFailed) {
-                    Spacer(Modifier.height(8.dp))
-                    AuthSecondaryButton(
-                        label = "Повторить инициализацию",
-                        enabled = !busy,
-                        onClick = { runTask { initShumeiSdkIfNeeded(force = true) } }
+            val authEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+            AnimatedVisibility(
+                visible = busy,
+                enter = fadeIn(tween(180, easing = authEase)) + expandVertically(tween(200, easing = authEase)),
+                exit = fadeOut(tween(140, easing = authEase)) + shrinkVertically(tween(160, easing = authEase))
+            ) {
+                Column {
+                    LinearProgressIndicator(
+                        color = du.textPrimary,
+                        trackColor = du.bgCode,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(1.dp))
                     )
+                    Spacer(Modifier.height(12.dp))
                 }
-                Spacer(Modifier.height(12.dp))
             }
 
-            infoMsg?.let { msg ->
-                AuthStatusBanner(text = msg, isError = false)
-                Spacer(Modifier.height(12.dp))
+            AnimatedVisibility(
+                visible = errorMsg != null,
+                enter = fadeIn(tween(200, easing = authEase)) + expandVertically(tween(220, easing = authEase)),
+                exit = fadeOut(tween(140, easing = authEase)) + shrinkVertically(tween(160, easing = authEase))
+            ) {
+                Column {
+                    AuthStatusBanner(text = errorMsg.orEmpty(), isError = true)
+                    if (sdkInitFailed) {
+                        Spacer(Modifier.height(8.dp))
+                        AuthSecondaryButton(
+                            label = "Повторить инициализацию",
+                            enabled = !busy,
+                            onClick = { runTask { initShumeiSdkIfNeeded(force = true) } }
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
+
+            AnimatedVisibility(
+                visible = infoMsg != null,
+                enter = fadeIn(tween(200, easing = authEase)) + expandVertically(tween(220, easing = authEase)),
+                exit = fadeOut(tween(140, easing = authEase)) + shrinkVertically(tween(160, easing = authEase))
+            ) {
+                Column {
+                    AuthStatusBanner(text = infoMsg.orEmpty(), isError = false)
+                    Spacer(Modifier.height(12.dp))
+                }
             }
 
             val activeMfaSession = mfaSessionId
@@ -281,7 +311,16 @@ fun AuthScreen(
                 }
             }
 
-            if (activeMfaSession != null) {
+            AnimatedContent(
+                targetState = activeMfaSession != null,
+                transitionSpec = {
+                    (fadeIn(tween(220, easing = authEase)) togetherWith
+                        fadeOut(tween(150, easing = authEase)))
+                        .using(SizeTransform(clip = false))
+                },
+                label = "authMfaMode"
+            ) { isMfa ->
+            if (isMfa && activeMfaSession != null) {
                 MfaCard(
                     hasChallenge = activeMfaChallenge != null,
                     code = mfaCode,
@@ -330,11 +369,21 @@ fun AuthScreen(
                             ) {
                                 AuthTab.entries.forEach { tab ->
                                     val selected = selectedTab == tab
+                                    val tabBg by animateColorAsState(
+                                        targetValue = if (selected) du.bgSurfaceSub else du.bgCode,
+                                        animationSpec = tween(180, easing = authEase),
+                                        label = "authTabBg"
+                                    )
+                                    val tabFg by animateColorAsState(
+                                        targetValue = if (selected) du.textPrimary else du.textMuted,
+                                        animationSpec = tween(180, easing = authEase),
+                                        label = "authTabFg"
+                                    )
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
-                                            .background(if (selected) du.bgSurfaceSub else du.bgCode)
+                                            .background(tabBg)
                                             .clickable {
                                                 selectedTab = tab
                                                 errorMsg = null
@@ -345,7 +394,7 @@ fun AuthScreen(
                                     ) {
                                         Text(
                                             text = tab.title,
-                                            color = if (selected) du.textPrimary else du.textMuted,
+                                            color = tabFg,
                                             style = MaterialTheme.typography.labelLarge,
                                             maxLines = 1,
                                             softWrap = false
@@ -354,7 +403,17 @@ fun AuthScreen(
                                 }
                             }
 
-                            when (selectedTab) {
+                            AnimatedContent(
+                                targetState = selectedTab,
+                                transitionSpec = {
+                                    (fadeIn(tween(200, easing = authEase)) togetherWith
+                                        fadeOut(tween(140, easing = authEase)))
+                                        .using(SizeTransform(clip = false))
+                                },
+                                label = "authTabContent"
+                            ) { currentTab ->
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            when (currentTab) {
                                 AuthTab.EMAIL -> {
                                     AuthTextField(
                                         value = email,
@@ -486,6 +545,8 @@ fun AuthScreen(
                                     )
                                 }
                             }
+                            }
+                            }
                         } else {
                             AuthTextField(
                                 value = email,
@@ -571,6 +632,7 @@ fun AuthScreen(
                         }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
+            }
             }
         }
     }

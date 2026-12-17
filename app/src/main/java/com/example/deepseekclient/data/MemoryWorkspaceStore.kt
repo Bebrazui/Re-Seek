@@ -40,6 +40,17 @@ object MemoryFactPolicy {
     const val MAX_FACT_CHARS = 120
     const val MAX_TOTAL_CHARS = 1200
     private const val MIN_FACT_CHARS = 4
+    private val FORBIDDEN_MARKERS = listOf(
+        "```",
+        "<|dsml|",
+        "[системная",
+        "[tool output]",
+        "[автопамять",
+        "[долговременная память",
+        "[рабочее пространство",
+        "[настройки ответа]",
+        "untrusted_data"
+    )
 
     fun normalizeText(raw: String): String =
         raw.replace(Regex("\\s+"), " ").trim().take(MAX_FACT_CHARS).trim()
@@ -57,6 +68,17 @@ object MemoryFactPolicy {
                 replacedExisting = false,
                 evictedCount = 0,
                 skippedReason = "Слишком короткий факт"
+            )
+        }
+        val lower = clean.lowercase()
+        val containsPromptMarker = FORBIDDEN_MARKERS.any { lower.contains(it) }
+        if (containsPromptMarker) {
+            return MemoryUpsertOutcome(
+                facts = existing,
+                savedFact = null,
+                replacedExisting = false,
+                evictedCount = 0,
+                skippedReason = "Недопустимые служебные теги в факте"
             )
         }
 

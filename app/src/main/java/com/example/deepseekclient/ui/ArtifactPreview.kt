@@ -6,6 +6,15 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -194,7 +204,17 @@ fun ArtifactCodeBlock(
             }
             HorizontalDivider(color = du.borderSubtle)
 
-            if (showPreview) {
+            val artifactEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+            AnimatedContent(
+                targetState = showPreview,
+                transitionSpec = {
+                    (fadeIn(tween(220, easing = artifactEase)) togetherWith
+                        fadeOut(tween(140, easing = artifactEase)))
+                        .using(SizeTransform(clip = false))
+                },
+                label = "artifactMode"
+            ) { preview ->
+            if (preview) {
                 SandboxedArtifactWebView(
                     kind = kind,
                     code = code,
@@ -218,6 +238,7 @@ fun ArtifactCodeBlock(
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                     )
                 }
+            }
             }
         }
     }
@@ -270,10 +291,21 @@ private fun ArtifactToggleSegment(
     onClick: () -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
+    val easeOut = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) du.bgSurfaceSub else du.bgCode,
+        animationSpec = tween(180, easing = easeOut),
+        label = "artifactSegBg"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (selected) du.textPrimary else du.textDim,
+        animationSpec = tween(180, easing = easeOut),
+        label = "artifactSegFg"
+    )
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(5.dp))
-            .background(if (selected) du.bgSurfaceSub else du.bgCode)
+            .background(bgColor)
             .clickable(onClick = onClick)
             .padding(horizontal = 7.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -282,12 +314,12 @@ private fun ArtifactToggleSegment(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (selected) du.textPrimary else du.textDim,
+            tint = fgColor,
             modifier = Modifier.size(12.dp)
         )
         Text(
             text = label,
-            color = if (selected) du.textPrimary else du.textDim,
+            color = fgColor,
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
             softWrap = false
@@ -362,12 +394,27 @@ private fun FullscreenArtifactDialog(
     val scope = rememberCoroutineScope()
     var showPreview by remember { mutableStateOf(true) }
     var copied by remember { mutableStateOf(false) }
+    val alpha = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(28f) }
+    val easeOut = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+    LaunchedEffect(Unit) {
+        launch { alpha.animateTo(1f, tween(220, easing = easeOut)) }
+        launch { offsetY.animateTo(0f, tween(240, easing = easeOut)) }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(modifier = Modifier.fillMaxSize(), color = du.bgPage) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    this.alpha = alpha.value
+                    this.translationY = offsetY.value
+                },
+            color = du.bgPage
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -421,14 +468,21 @@ private fun FullscreenArtifactDialog(
                     }
                 }
                 HorizontalDivider(color = du.borderSubtle)
-                if (showPreview) {
+                AnimatedContent(
+                    targetState = showPreview,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    transitionSpec = {
+                        fadeIn(tween(220, easing = easeOut)) togetherWith
+                            fadeOut(tween(140, easing = easeOut))
+                    },
+                    label = "fullscreenArtifactMode"
+                ) { preview ->
+                if (preview) {
                     SandboxedArtifactWebView(
                         kind = kind,
                         code = code,
                         isDark = du.isDark,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
+                        modifier = Modifier.fillMaxSize()
                     )
                 } else {
                     SelectionContainer {
@@ -439,13 +493,13 @@ private fun FullscreenArtifactDialog(
                             fontSize = 12.5.sp,
                             lineHeight = 18.sp,
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
+                                .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
                                 .horizontalScroll(rememberScrollState())
                                 .padding(14.dp)
                         )
                     }
+                }
                 }
             }
         }

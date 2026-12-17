@@ -6,23 +6,41 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Bebrazui/Re-Seek?style=flat-square)](https://github.com/Bebrazui/Re-Seek/releases)
 
-Independent native Android client for DeepSeek built in Kotlin and Jetpack Compose from recovered mobile protocol contracts, designed for fast streaming, local tool execution, voice interaction, and modular workspace control.
+Independent native Android client for DeepSeek in Kotlin and Jetpack Compose — built around the direct SSE/WebSocket protocol with an embedded Alpine Linux `proot` agent, Live Voice mode without third-party API keys, declarative HTTPS connectors, selective cross-chat memory, and sandboxed HTML/SVG artifact previews.
+
+**[Download Latest APK (`v0.3.0`)](https://github.com/Bebrazui/Re-Seek/releases/latest)** · **No telemetry, no bloat, Android 8.0+ (`arm64-v8a`)**
+
+---
+
+## Screenshots
+
+| Chat & Composer | Attachments Sheet | Connectors Catalog | Settings & Controls |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/chat.png" width="210" alt="Chat screen with ASCII backdrop"/> | <img src="docs/screenshots/attachments.png" width="210" alt="Attachments menu"/> | <img src="docs/screenshots/connectors.png" width="210" alt="Declarative connectors catalog"/> | <img src="docs/screenshots/settings.png" width="210" alt="Full-screen settings"/> |
+
+---
+
+## Why Re:seek
+
+- **Live Voice Mode (Built-In ASR + TTS):** Real-time WebSocket voice conversations using DeepSeek's native speech streams with a 180 Hz high-pass, ZCR, and crest-factor VAD noise gate + instant barge-in. No OpenAI/ElevenLabs keys required.
+- **Local Alpine `proot` Agent:** Runs `shell`, `read`, `write`, and `edit` tools inside an embedded `aarch64` Alpine Linux rootfs with `/sdcard` access, attachment staging, and clickable file download cards.
+- **Declarative HTTPS Connectors (Even Without Agent Mode):** Add `manifest.json` packs for GitHub, Gmail, Google Calendar, Notion, Telegram, or Open-Meteo (`geocode` + `forecast`) with strict HTTPS host allowlists, Keystore-encrypted tokens bound to manifest hosts, and untrusted-output isolation.
+- **Multi-Block Reasoning & Search Timeline:** Preserves interleaved server fragments (`THINK` -> `SEARCH` -> `THINK` -> `RESPONSE`) and collapses multi-step tool/search traces cleanly into an expandable **Work** group.
+- **Selective Auto-Memory & Workspaces:** Cross-chat `memory.save` / `memory.forget` bounded to 16 short facts (`<= 120` chars each, `<= 1200` total) with deduplication, alongside isolated project workspaces and full-text chat message search.
+- **Sandboxed Artifact Preview:** Live HTML/SVG preview inside a locked-down `WebView` (`allowFileAccess = false`, `allowContentAccess = false`, `domStorageEnabled = false`) with Code/Preview toggle and fullscreen mode.
+- **Zero-Allocation PoW & Fast SSE:** Direct `BufferedSource` SSE streaming, O(N) delta reduction, session pre-warming, and a multi-threaded `DeepSeekHashV1` Proof-of-Work solver.
 
 ---
 
 ## Core Capabilities
 
-| Area | What Is Implemented |
+| Area | Implementation |
 | :--- | :--- |
-| **Protocol & Auth** | Encrypted credential exchange (AES-128-CBC + RSA-OAEP SHA-256), Email/SMS verification, MFA handling, hCaptcha & Shumei SDK integration, Keystore AES-256-GCM token and cookie storage. |
-| **Fast Streaming & PoW** | Direct `BufferedSource` SSE streaming, O(N) `DeepSeekDeltaReducer`, pre-warmed sessions, and multi-threaded zero-allocation `DeepSeekHashV1` Proof-of-Work solver. |
-| **Live Voice Mode** | Real-time WebSocket ASR + PCM TTS streaming with custom 180 Hz high-pass, ZCR, and crest-factor VAD filtering to reject ambient noise and handling bumps, plus barge-in support. |
-| **Alpine Agent (`proot`)** | Embedded `aarch64` Alpine Linux rootfs (`proot`) for local `shell`, `read`, `write`, and `edit` tools, attachment staging into `/app_files/attachments`, and downloadable file cards. |
-| **Declarative Connectors** | Manifest-driven HTTPS connectors (`manifest.json`) with allowlisted hosts, Keystore secret storage, two-column tile catalog with vector brand icons, and execution without requiring Alpine agent mode. |
-| **Selective Auto-Memory** | Cross-chat long-term fact extraction (`memory.save` / `memory.forget`) bounded by strict limits (`16` facts, `120` chars/fact, `1200` chars total) with automatic deduplication, FIFO eviction, and no extra LLM roundtrip when text output is present. |
-| **Workspaces** | Isolated project spaces with custom instructions, filtered chat history, scoped auto-memory, and dedicated `/app_files/workspaces/<id>` directories. |
-| **Artifact Preview** | Inline HTML and SVG rendering inside a sandboxed `WebView` (`allowFileAccess=false`, `allowContentAccess=false`, `domStorageEnabled=false`) with `Preview` / `Code` toggle and fullscreen viewer. |
-| **UI & Ergonomics** | Dark and light graphite themes, interactive ASCII canvas background, global UI scale slider (`80%–125%`), Markdown tables/code blocks, custom photo/file pickers, and configurable auto-approval & timeouts. |
+| **Protocol & Auth** | Encrypted credential exchange (AES-128-CBC + RSA-OAEP SHA-256), Email/SMS verification, MFA handling, interactive hCaptcha & Shumei SDK integration, Keystore AES-256-GCM token and cookie storage. |
+| **Streaming & Timeline** | O(N) `DeepSeekDeltaReducer`, interleaved `THINK`/`SEARCH`/`RESPONSE` block preservation (`ChatStreamBlock`), collapsible compact timeline groups, and 16 ms paced rendering. |
+| **Search & Navigation** | Inverted-token full-text chat index (`ChatSearchIndexStore`) persisted on device for searching messages and snippets directly from the drawer. |
+| **Agent & Connectors** | Sandboxed `proot` Alpine execution + manifest-driven `ConnectorRuntime` (`https://` only, redirect-free, path traversal guards, host-bound Keystore credentials). |
+| **UI & Ergonomics** | Dark and light neutral-graphite themes, interactive ASCII canvas, `easeOut` micro-transitions, global UI scale (`80%–125%`), Markdown code blocks & tables, and custom photo/file pickers. |
 
 ---
 
@@ -32,7 +50,7 @@ Independent native Android client for DeepSeek built in Kotlin and Jetpack Compo
 flowchart TD
     UI["Compose UI\nChatScreen · AuthScreen · LiveVoiceScreen · ConnectorsScreen"] --> VM["ChatViewModel"]
     VM --> REPO["Chat & Voice Repositories\nChatRepository · DeepSeekAuthRepository · DeepSeekVoiceRepository"]
-    VM --> TOOLS["Agent & Memory Layer\nAgentToolEngine · MemoryWorkspaceStore"]
+    VM --> TOOLS["Agent & Memory Layer\nAgentToolEngine · MemoryWorkspaceStore · ChatSearchIndexStore"]
     REPO --> NET["Transport & Protocol\nDeepSeekTransport · SseStreamClient · DeepSeekDeltaReducer · DeepSeekPowSolver"]
     TOOLS --> ALPINE["Alpine proot Runtime\nAlpineShellRuntime"]
     TOOLS --> CONN["Connector Runtime\nConnectorRepository · ConnectorRuntime · ConnectorSecretStore"]
@@ -41,17 +59,17 @@ flowchart TD
 
 ### Key Modules
 
-- **Application (`app/`):** Jetpack Compose UI, `ChatViewModel`, OkHttp SSE/WebSocket transport, AES-256-GCM Keystore vault, Alpine rootfs extractor & executor, connector engine, and unit test suite.
-- **Anti-fraud Bridge (`shumei/`):** Local Android library module (`com.ishumei.smantifraud`) integrating genuine device identity signals without forging or bypassing verification checks.
+- **Application (`app/`):** Jetpack Compose UI, `ChatViewModel`, OkHttp SSE/WebSocket transport, AES-256-GCM Keystore vault, Alpine rootfs extractor & executor, connector engine, search index, and 90-test unit suite.
+- **Anti-fraud Bridge (`shumei/`):** Local Android library module (`com.ishumei.smantifraud`) integrating genuine device identity signals without bypassing verification checks.
 
 ---
 
-## Security & Privacy
+## Security Highlights
 
-- **Keystore-Backed Secrets:** Session tokens, HTTP cookies, MFA tickets, and connector API credentials are encrypted using Android Keystore keys (AES-256-GCM); `android:allowBackup="false"` disables unencrypted/ciphertext cloud backups.
-- **Sandboxed Artifact Execution:** Rendered HTML/SVG previews disable file access, content URI access, and DOM storage (`allowFileAccess = false`, `allowContentAccess = false`, `domStorageEnabled = false`).
-- **Scoped Connectors:** Outbound connector calls require `https://`, verify standard ports, enforce per-manifest host allowlists with redirects disabled, inject tokens at the transport boundary, and label responses as untrusted data.
-- **No Anti-Bot Bypass:** CAPTCHA, MFA, GuestPoW, ChatPoW, and Shumei challenges follow official client protocols and prompt the user interactively when verification is required.
+- **Keystore-Backed Secrets:** Session tokens, HTTP cookies, MFA tickets, and connector credentials are encrypted in Android Keystore (AES-256-GCM) with `android:allowBackup="false"`. Connector secrets are bound to the manifest's verified `hosts` allowlist.
+- **Hardened Extractors & Parsers:** `TarGzExtractor` rejects dangling symlinks, hardlinks outside target root, and oversized PAX/ustar metadata; `DeepSeekToolParser` executes only strict ```` ```json:tool ```` / DSML invocations with untrusted-data tagging on external tool output.
+- **Sandboxed Previews:** Rendered HTML/SVG artifacts run without file, content URI, or DOM storage access.
+- **No Anti-Bot Bypass:** CAPTCHA, MFA, GuestPoW, ChatPoW, and Shumei follow official client flows and prompt the user interactively when verification is needed.
 
 ---
 
@@ -60,7 +78,7 @@ flowchart TD
 ### Option 1: Install Prebuilt APK
 
 1. Open [GitHub Releases](https://github.com/Bebrazui/Re-Seek/releases).
-2. Download the latest `Re-seek-v*-arm64.apk` (Android 8.0+ / `arm64-v8a`).
+2. Download `Re-seek-v0.3.0-arm64.apk` (Android 8.0+ / `arm64-v8a`).
 3. Install on your device and sign in with your DeepSeek account.
 
 ### Option 2: Build from Source
@@ -74,14 +92,14 @@ flowchart TD
 # Unit tests & Lint
 .\gradlew.bat :app:testDebugUnitTest :app:lintDebug
 
-# Release APK (unsigned unless RE_SEEK_KEYSTORE_* env vars are set)
+# Signed Release APK (set keystore env vars first)
 .\gradlew.bat :app:assembleRelease
 ```
 
-To produce a signed release APK via Gradle, export:
+To sign a release build via Gradle, export:
 `RE_SEEK_KEYSTORE_PATH`, `RE_SEEK_KEYSTORE_PASSWORD`, `RE_SEEK_KEY_ALIAS`, `RE_SEEK_KEY_PASSWORD`.
 
-Built APKs are placed under `app/build/outputs/apk/`.
+Built APKs are written under `app/build/outputs/apk/`.
 
 ---
 

@@ -8,6 +8,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class ShellExecResult(
@@ -44,8 +46,20 @@ class AlpineShellRuntime(context: Context) {
                 if (isReady()) return@withLock
                 if (rootDir.exists()) rootDir.deleteRecursively()
                 rootDir.mkdirs()
-                appContext.assets.open(ALPINE_ASSET).use { stream ->
-                    TarGzExtractor.extract(stream, rootDir)
+                appContext.assets.open(ALPINE_ASSET).use { rawStream ->
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    DigestInputStream(rawStream, digest).use { verifiedStream ->
+                        TarGzExtractor.extract(verifiedStream, rootDir)
+                        val drain = ByteArray(4096)
+                        while (verifiedStream.read(drain) >= 0) {
+                            // Ensure trailing compressed bytes are hashed if gzip ended early.
+                        }
+                    }
+                    val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!actualSha256.equals(ALPINE_ASSET_SHA256, ignoreCase = true)) {
+                        rootDir.deleteRecursively()
+                        throw SecurityException("Контрольная сумма Alpine rootfs не совпала ($actualSha256)")
+                    }
                 }
                 File(rootDir, "root").mkdirs()
                 File(rootDir, "tmp").mkdirs()
@@ -195,6 +209,7 @@ class AlpineShellRuntime(context: Context) {
     companion object {
         private const val TAG = "AlpineShell"
         private const val ALPINE_ASSET = "alpine-minirootfs-aarch64.tgz.bin"
+        private const val ALPINE_ASSET_SHA256 = "d5b86450b26f7c28fd3a9384615e5b7054d1fb16addcabd8444478598dfb7672"
         private const val MAX_STREAM_CHARS = 24_000
     }
 }

@@ -15,8 +15,10 @@ import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -246,6 +248,15 @@ fun ChatScreen(
         }
     }
 
+    LaunchedEffect(viewModel.pendingScrollToMessageIndex, viewModel.messages.size) {
+        val target = viewModel.pendingScrollToMessageIndex ?: return@LaunchedEffect
+        if (target in viewModel.messages.indices) {
+            autoFollowBottom = false
+            listState.animateScrollToItem(target)
+            viewModel.consumePendingScrollToMessage()
+        }
+    }
+
     BackHandler(enabled = drawerState.isOpen && !showSettingsDialog) {
         scope.launch { drawerState.close() }
     }
@@ -308,13 +319,16 @@ fun ChatScreen(
                     editingWorkspace = ws
                     showWorkspaceModal = true
                 },
+                searchMatches = viewModel.searchMatches,
+                indexingSearch = viewModel.indexingSearch,
+                onSearchQueryChanged = viewModel::onDrawerSearchQueryChanged,
                 onNewChat = {
                     viewModel.startNewChat()
                     scope.launch { drawerState.close() }
                 },
-                onSelectSession = { item ->
+                onSelectSession = { item, focusQuery ->
                     scope.launch { drawerState.close() }
-                    viewModel.loadSessionHistory(item.id)
+                    viewModel.loadSessionHistory(item.id, focusQuery)
                 },
                 onDeleteSession = viewModel::deleteSession,
                 onLoadMore = { viewModel.loadSessionsPage(append = true) },
@@ -505,8 +519,13 @@ fun ChatScreen(
                         touchController = touchController
                     )
 
+                    val bannerEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
                     Column(modifier = Modifier.fillMaxSize()) {
-                        if (viewModel.agentEnabled && !hasStoragePerm) {
+                        AnimatedVisibility(
+                            visible = viewModel.agentEnabled && !hasStoragePerm,
+                            enter = fadeIn(tween(200, easing = bannerEase)) + expandVertically(tween(220, easing = bannerEase)),
+                            exit = fadeOut(tween(150, easing = bannerEase)) + shrinkVertically(tween(180, easing = bannerEase))
+                        ) {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -533,7 +552,11 @@ fun ChatScreen(
                             }
                         }
 
-                        if (viewModel.agentEnabled && viewModel.alpineBusy) {
+                        AnimatedVisibility(
+                            visible = viewModel.agentEnabled && viewModel.alpineBusy,
+                            enter = fadeIn(tween(200, easing = bannerEase)) + expandVertically(tween(220, easing = bannerEase)),
+                            exit = fadeOut(tween(150, easing = bannerEase)) + shrinkVertically(tween(180, easing = bannerEase))
+                        ) {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -551,7 +574,12 @@ fun ChatScreen(
                             }
                         }
 
-                        viewModel.errorText?.let { msg ->
+                        AnimatedVisibility(
+                            visible = viewModel.errorText != null,
+                            enter = fadeIn(tween(200, easing = bannerEase)) + expandVertically(tween(220, easing = bannerEase)),
+                            exit = fadeOut(tween(150, easing = bannerEase)) + shrinkVertically(tween(180, easing = bannerEase))
+                        ) {
+                            val msg = viewModel.errorText ?: ""
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()

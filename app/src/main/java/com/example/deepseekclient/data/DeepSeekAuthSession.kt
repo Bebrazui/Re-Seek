@@ -107,7 +107,7 @@ data class DeepSeekLoginPayload(
     val mfaTicket: String?
 )
 
-/** Parses UsersLoginResponseBizData (r2c/p2c), ServerUserInfo (p7a/n7a) and MfaSessionResponseBizData (qn7/on7). */
+/** Parses login, user info, and MFA challenge payloads from server JSON responses. */
 sealed interface DeepSeekParsedLogin {
     data class Authenticated(val payload: DeepSeekLoginPayload) : DeepSeekParsedLogin
     data class MfaChallenge(val mfaSessionId: String, val mfaChallenge: String?) : DeepSeekParsedLogin

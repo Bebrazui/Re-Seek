@@ -251,7 +251,8 @@ data class ChatHistoryMessage(
     val searchSummary: String,
     val status: String,
     val feedback: String?,
-    val tokenStats: TokenUsageStats = TokenUsageStats()
+    val tokenStats: TokenUsageStats = TokenUsageStats(),
+    val blocks: List<ChatStreamBlock> = emptyList()
 )
 
 data class ChatHistoryResult(
@@ -287,7 +288,8 @@ object ChatHistoryParser {
                     searchSummary = extracted.searchSummary,
                     status = item.optString("status", "FINISHED"),
                     feedback = item.optString("feedback").takeIf { it.isNotBlank() && it != "null" },
-                    tokenStats = UsageBreakdownParser.extract(item)
+                    tokenStats = UsageBreakdownParser.extract(item),
+                    blocks = extracted.blocks
                 )
             )
         }

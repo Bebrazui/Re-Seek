@@ -156,4 +156,47 @@ class ConnectorHttpSupportTest {
         assertTrue(shaped.truncated)
         assertTrue(shaped.text.length < 2000)
     }
+
+    @Test
+    fun supportsPerToolBaseUrlAndBlocksDisallowedOverrideHost() {
+        val multiHost = manifest(
+            """
+            {
+              "api": 1,
+              "id": "open_meteo",
+              "name": "Погода",
+              "version": "1.2.0",
+              "base_url": "https://api.open-meteo.com",
+              "auth": {"type": "none"},
+              "hosts": ["api.open-meteo.com", "geocoding-api.open-meteo.com"],
+              "tools": [
+                {
+                  "name": "geocode",
+                  "title": "Координаты",
+                  "risk": "read",
+                  "params": {"city": {"type": "string", "required": true}},
+                  "request": {
+                    "method": "GET",
+                    "base_url": "https://geocoding-api.open-meteo.com",
+                    "path": "/v1/search",
+                    "query": {"name": "{city}", "format": "json"}
+                  }
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val geocode = multiHost.tools.single()
+        val url = ConnectorHttpSupportTestAccess.buildUrl(
+            multiHost,
+            geocode,
+            JSONObject("{\"city\":\"Нижневартовск\"}"),
+            null
+        )
+        assertEquals("geocoding-api.open-meteo.com", url.host)
+        assertEquals("/v1/search", url.encodedPath)
+        assertEquals("Нижневартовск", url.queryParameter("name"))
+        assertTrue(ConnectorHttpSupportTestAccess.isAllowed(url.toString(), multiHost.hosts))
+        assertFalse(ConnectorHttpSupportTestAccess.isAllowed("https://evil.example.com/v1/search", multiHost.hosts))
+    }
 }

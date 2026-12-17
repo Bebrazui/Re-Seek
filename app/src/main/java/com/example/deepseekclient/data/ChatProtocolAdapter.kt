@@ -48,7 +48,7 @@ private fun safeDeviceModel(): String? = try {
     null
 }
 
-/** Exact JSON keys recovered from generated serializer k12.java. */
+/** Completion request payload fields for `/api/v0/chat/completion`. */
 data class CompletionPayload(
     val chatSessionId: String,
     val parentMessageId: Int?,

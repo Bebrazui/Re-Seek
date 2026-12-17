@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-/** Applies DeltaCommand values using the top-level and BATCH p/o inheritance recovered from j9d.s + aad.H. */
+/** Applies server JSON patch delta commands (SET, APPEND, BATCH) with path/operation inheritance. */
 class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
     private val state = JSONObject(initialState.toString())
     private var inheritedPath = ""
@@ -38,7 +38,8 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
             fragmentCount = fragments.length(),
             rawState = state,
             responseStatus = status,
-            tokenStats = stats
+            tokenStats = stats,
+            blocks = extracted.blocks
         )
     }
 
@@ -48,22 +49,69 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
         internal data class ExtractedFragments(
             val responseText: String,
             val thinkingText: String,
-            val searchSummary: String
+            val searchSummary: String,
+            val blocks: List<ChatStreamBlock> = emptyList()
         )
 
         internal fun extractFragments(fragments: JSONArray): ExtractedFragments {
             val answer = StringBuilder()
             val thinking = StringBuilder()
             val search = StringBuilder()
+            val blocks = ArrayList<ChatStreamBlock>()
+
+            fun pushBlock(type: ChatBlockType, chunk: String) {
+                if (chunk.isEmpty()) return
+                val last = blocks.lastOrNull()
+                if (last != null && last.type == type) {
+                    val combined = if (type == ChatBlockType.SEARCH &&
+                        !last.text.endsWith('\n') &&
+                        !chunk.startsWith('\n')
+                    ) {
+                        last.text + "\n" + chunk
+                    } else {
+                        last.text + chunk
+                    }
+                    blocks[blocks.lastIndex] = last.copy(text = combined)
+                } else {
+                    blocks += ChatStreamBlock(type = type, text = chunk)
+                }
+            }
+
             for (index in 0 until fragments.length()) {
                 val fragment = fragments.optJSONObject(index) ?: continue
                 when (fragment.optString("type")) {
-                    "REQUEST", "RESPONSE", "TEMPLATE_RESPONSE" -> answer.append(fragment.optString("content"))
-                    "THINK" -> thinking.append(fragment.optString("content"))
-                    "SEARCH", "TOOL_SEARCH" -> appendSearchFragment(fragment, search)
+                    "REQUEST" -> answer.append(fragment.optString("content"))
+                    "RESPONSE", "TEMPLATE_RESPONSE" -> {
+                        val content = fragment.optString("content")
+                        answer.append(content)
+                        pushBlock(ChatBlockType.RESPONSE, content)
+                    }
+                    "THINK" -> {
+                        val content = fragment.optString("content")
+                        thinking.append(content)
+                        pushBlock(ChatBlockType.THINK, content)
+                    }
+                    "SEARCH", "TOOL_SEARCH" -> {
+                        val single = StringBuilder()
+                        appendSearchFragment(fragment, single)
+                        val chunk = single.toString()
+                        if (chunk.isNotEmpty()) {
+                            search.append(chunk)
+                            pushBlock(ChatBlockType.SEARCH, chunk)
+                        }
+                    }
                 }
             }
-            return ExtractedFragments(answer.toString(), thinking.toString(), search.toString().trim())
+            val normalizedBlocks = blocks.mapNotNull { block ->
+                val text = if (block.type == ChatBlockType.SEARCH) block.text.trim() else block.text
+                if (text.isEmpty()) null else block.copy(text = text)
+            }
+            return ExtractedFragments(
+                responseText = answer.toString(),
+                thinkingText = thinking.toString(),
+                searchSummary = search.toString().trim(),
+                blocks = normalizedBlocks
+            )
         }
 
         private fun appendSearchFragment(fragment: JSONObject, out: StringBuilder) {
@@ -261,6 +309,17 @@ object UsageBreakdownParser {
     }
 }
 
+enum class ChatBlockType {
+    THINK,
+    SEARCH,
+    RESPONSE
+}
+
+data class ChatStreamBlock(
+    val type: ChatBlockType,
+    val text: String
+)
+
 data class DeepSeekChatSnapshot(
     val responseText: String,
     val thinkingText: String,
@@ -268,5 +327,6 @@ data class DeepSeekChatSnapshot(
     val rawState: JSONObject,
     val searchSummary: String = "",
     val responseStatus: String? = null,
-    val tokenStats: TokenUsageStats = TokenUsageStats()
+    val tokenStats: TokenUsageStats = TokenUsageStats(),
+    val blocks: List<ChatStreamBlock> = emptyList()
 )

@@ -3,7 +3,7 @@
 import org.json.JSONException
 import org.json.JSONObject
 
-/** Event envelope recovered from cy1.a and the generated event serializers in the APK. */
+/** Decodes SSE frames into typed chat stream events. */
 sealed interface DeepSeekChatEvent {
     data class Delta(val path: String?, val operation: String?, val value: Any) : DeepSeekChatEvent
     data class Ready(

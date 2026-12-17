@@ -21,12 +21,16 @@ import androidx.lifecycle.viewModelScope
 import com.example.deepseekclient.AppContainer
 import com.example.deepseekclient.data.AgentToolEvent
 import com.example.deepseekclient.data.AsrStreamSession
+import com.example.deepseekclient.data.ChatBlockType
+import com.example.deepseekclient.data.ChatMessageSearchMatch
 import com.example.deepseekclient.data.ChatSession
+import com.example.deepseekclient.data.ChatStreamBlock
 import com.example.deepseekclient.data.DeepSeekAccountState
 import com.example.deepseekclient.data.DeepSeekChatEvent
 import com.example.deepseekclient.data.DeepSeekChatSnapshot
 import com.example.deepseekclient.data.DeepSeekToolParser
 import com.example.deepseekclient.data.DeepSeekVoiceProtocol
+import com.example.deepseekclient.data.IndexedMessageSnippet
 import com.example.deepseekclient.data.LiveMicrophoneCapture
 import com.example.deepseekclient.data.LiveVadDetector
 import com.example.deepseekclient.data.MemoryFact
@@ -56,7 +60,9 @@ data class PendingToolApproval(
     val tool: String,
     val title: String,
     val detail: String,
-    val response: CompletableDeferred<ToolApprovalDecision>
+    val response: CompletableDeferred<ToolApprovalDecision>,
+    val allowAlways: Boolean = true,
+    val warningText: String? = null
 )
 
 @Immutable
@@ -89,6 +95,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private val connectorSecrets = container.connectorSecrets
     private val connectorRuntime = container.connectorRuntime
     private val memoryStore = container.memoryWorkspaceStore
+    private val searchIndex = container.chatSearchIndex
     private val voiceRepo = container.voiceRepo
 
     private var memorySnapshot by mutableStateOf(memoryStore.snapshot())
@@ -169,6 +176,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         private set
     var sessionsError by mutableStateOf<String?>(null)
         private set
+    var searchMatches by mutableStateOf<Map<String, ChatMessageSearchMatch>>(emptyMap())
+        private set
+    var indexingSearch by mutableStateOf(false)
+        private set
+    var pendingScrollToMessageIndex by mutableStateOf<Int?>(null)
+        private set
+
+    private var searchIndexJob: Job? = null
+    private var activeSearchQuery: String = ""
 
     var asciiRippleTrigger by mutableIntStateOf(0)
         private set
@@ -290,9 +306,21 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setConnectorEnabled(id: String, enabled: Boolean) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { connectorRepo.setEnabled(id, enabled) }
-            enabledConnectorIds = connectorRepo.enabledIds()
-            connectorToolNames = withContext(Dispatchers.IO) { connectorRepo.executableToolNames() }
+            val (loaded, enabledIds, toolNames, connectedIds) = withContext(Dispatchers.IO) {
+                if (connectorRepo.cachedAll().isEmpty()) connectorRepo.loadAll()
+                connectorRepo.setEnabled(id, enabled)
+                val manifests = connectorRepo.cachedAll()
+                Quad(
+                    manifests,
+                    connectorRepo.enabledIds(),
+                    connectorRepo.executableToolNames(),
+                    connectorRuntime.connectedIds(manifests)
+                )
+            }
+            if (connectors.isEmpty()) connectors = loaded
+            enabledConnectorIds = enabledIds
+            connectorToolNames = toolNames
+            connectedConnectorIds = connectedIds
             // Директива отправляется один раз за чат: после изменения набора
             // коннекторов следующий запрос должен получить обновлённый список.
             agentDirectiveSent = false
@@ -300,12 +328,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
     fun connectConnector(id: String, token: String) {
         if (token.isBlank()) return
         connectorBusyId = id
+        val targetHosts = connectors.firstOrNull { it.id == id }?.hosts.orEmpty()
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                connectorSecrets.put(id, token)
+                connectorSecrets.put(id, token, targetHosts)
                 connectorRepo.setEnabled(id, true)
             }
             enabledConnectorIds = connectorRepo.enabledIds()
@@ -773,7 +804,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             runCatching {
                 if (chatRepo.deleteSession(item.id)) {
                     sessionList.removeAll { it.id == item.id }
+                    searchIndex.removeSession(item.id)
                     syncMemorySnapshot(memoryStore.assignSessionToWorkspace(item.id, null))
+                    if (activeSearchQuery.length >= 2) {
+                        searchMatches = searchIndex.search(activeSearchQuery)
+                    }
                     if (session?.id == item.id) startNewChat()
                 }
             }.onFailure { e ->
@@ -788,6 +823,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             runCatching {
                 if (chatRepo.deleteAllSessions()) {
                     sessionList.clear()
+                    searchIndex.clearAll()
+                    searchMatches = emptyMap()
                     sessionsHasMore = false
                     startNewChat()
                 }
@@ -814,7 +851,72 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         warmupChatPipeline()
     }
 
-    fun loadSessionHistory(sessionId: String) {
+    fun consumePendingScrollToMessage() {
+        pendingScrollToMessageIndex = null
+    }
+
+    fun onDrawerSearchQueryChanged(rawQuery: String) {
+        val clean = rawQuery.trim()
+        activeSearchQuery = clean
+        searchIndexJob?.cancel()
+        if (clean.length < 2) {
+            searchMatches = emptyMap()
+            indexingSearch = false
+            return
+        }
+        // Сразу отдаём совпадения из локального индекса, затем доиндексируем незагруженные чаты в фоне.
+        searchMatches = searchIndex.search(clean)
+        val unindexed = sessionList
+            .filter {
+                val mappedWs = memorySnapshot.sessionWorkspaceMap[it.id]
+                mappedWs == activeWorkspaceId && !searchIndex.hasSession(it.id)
+            }
+            .take(20)
+        if (unindexed.isEmpty()) {
+            indexingSearch = false
+            return
+        }
+        searchIndexJob = viewModelScope.launch {
+            indexingSearch = true
+            try {
+                delay(220)
+                for (batch in unindexed.chunked(3)) {
+                    coroutineScope {
+                        batch.forEach { target ->
+                            launch {
+                                runCatching {
+                                    val loaded = chatRepo.fetchHistory(target.id)
+                                    val mapped = ChatHistoryMapper.toUiMessages(loaded.messages)
+                                    indexUiMessages(target.id, mapped)
+                                }
+                            }
+                        }
+                    }
+                    if (activeSearchQuery == clean) {
+                        searchMatches = searchIndex.search(clean)
+                    }
+                }
+            } finally {
+                if (activeSearchQuery == clean) {
+                    indexingSearch = false
+                }
+            }
+        }
+    }
+
+    private fun indexUiMessages(sessionId: String?, list: List<ChatMessage>) {
+        if (sessionId.isNullOrBlank() || list.isEmpty()) return
+        val snippets = list.mapNotNull { msg ->
+            val clean = msg.text.trim()
+            if (clean.isEmpty()) null else IndexedMessageSnippet(fromUser = msg.fromUser, text = clean)
+        }
+        searchIndex.putMessages(sessionId, snippets)
+        if (activeSearchQuery.length >= 2) {
+            searchMatches = searchIndex.search(activeSearchQuery)
+        }
+    }
+
+    fun loadSessionHistory(sessionId: String, focusQuery: String = "") {
         val id = sessionId.trim()
         if (id.isBlank()) return
         activeJob?.cancel()
@@ -825,6 +927,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         contextHeaderSent = true
         liveDirectiveSent = false
         agentAutoApprove = autoApproveCommands
+        pendingScrollToMessageIndex = null
         val mappedWsId = memorySnapshot.sessionWorkspaceMap[id]
         if (mappedWsId != activeWorkspaceId) {
             syncMemorySnapshot(memoryStore.setActiveWorkspace(mappedWsId))
@@ -835,8 +938,19 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 val loaded = chatRepo.fetchHistory(id)
                 session = loaded.session
+                val uiMessages = ChatHistoryMapper.toUiMessages(loaded.messages)
                 messages.clear()
-                messages.addAll(ChatHistoryMapper.toUiMessages(loaded.messages))
+                messages.addAll(uiMessages)
+                indexUiMessages(loaded.session.id, uiMessages)
+                val q = focusQuery.trim()
+                if (q.length >= 2) {
+                    val tokens = q.split(Regex("\\s+")).filter { it.length >= 2 }
+                    val hitIdx = uiMessages.indexOfFirst { m ->
+                        m.text.contains(q, ignoreCase = true) ||
+                            (tokens.size > 1 && tokens.all { m.text.contains(it, ignoreCase = true) })
+                    }
+                    if (hitIdx >= 0) pendingScrollToMessageIndex = hitIdx
+                }
                 val lastStats = loaded.messages.lastOrNull {
                     it.tokenStats.accumulatedTokens > 0L ||
                         it.tokenStats.inputTokens > 0L ||
@@ -1033,6 +1147,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     baseTools
                 }
 
+                var sawUntrustedOutput = false
+
                 for (step in 0 until MAX_AGENT_STEPS) {
                     val assistantIdx = messages.size
                     messages.add(ChatMessage(text = "", fromUser = false))
@@ -1052,7 +1168,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         thinkingEnabled = thinkingEnabled,
                         searchEnabled = searchEnabled
                     ) { event, snapshot ->
-                        if (event is DeepSeekChatEvent.Delta) {
+                        if (event is DeepSeekChatEvent.Delta || event is DeepSeekChatEvent.Finished) {
                             rawResponse = snapshot.responseText
                         }
                         applyEvent(
@@ -1077,18 +1193,28 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
                     for (call in parsedCalls) {
                         val title = toolExecutor.describeTool(call.tool, call.args)
-                        if (toolExecutor.isMutatingTool(call.tool) && !agentAutoApprove) {
+                        val isMutating = toolExecutor.isMutatingTool(call.tool)
+                        val mustPromptAfterUntrusted = sawUntrustedOutput && isMutating
+                        if (isMutating && (!agentAutoApprove || mustPromptAfterUntrusted)) {
                             val deferred = CompletableDeferred<ToolApprovalDecision>()
                             pendingApproval = PendingToolApproval(
                                 tool = call.tool,
                                 title = title,
-                                detail = call.args.toString(2),
-                                response = deferred
+                                detail = toolExecutor.formatApprovalDetail(call.tool, call.args),
+                                response = deferred,
+                                allowAlways = !sawUntrustedOutput,
+                                warningText = if (mustPromptAfterUntrusted) {
+                                    "После чтения внешних данных или файлов автоодобрение отключено."
+                                } else {
+                                    null
+                                }
                             )
                             val decision = deferred.await()
                             pendingApproval = null
                             when (decision) {
-                                ToolApprovalDecision.ALLOW_CHAT -> agentAutoApprove = true
+                                ToolApprovalDecision.ALLOW_CHAT -> {
+                                    if (!sawUntrustedOutput) agentAutoApprove = true
+                                }
                                 ToolApprovalDecision.DENY -> {
                                     eventsList += AgentToolEvent(
                                         tool = call.tool,
@@ -1121,6 +1247,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         val result = toolExecutor.execute(call.tool, call.args, defaultTimeoutSec = commandTimeoutSec)
                         if (call.tool in DeepSeekToolParser.MEMORY_TOOLS) {
                             syncMemorySnapshot(memoryStore.snapshot())
+                        } else {
+                            sawUntrustedOutput = true
                         }
                         eventsList[runningIdx] = AgentToolEvent(
                             tool = result.tool,
@@ -1165,6 +1293,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 streamStageOverride = ""
                 stopUsageTicker()
                 updateUsageMetrics()
+                indexUiMessages(session?.id, messages)
                 loadSessionsPage(append = false)
                 viewModelScope.launch { chatRepo.prewarmProof() }
             }
@@ -1199,9 +1328,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             thinking = "",
             searchSummary = "",
             feedback = null,
-            toolEvents = emptyList()
+            toolEvents = emptyList(),
+            blocks = emptyList()
         )
-        launchStream(null, index) { onEvent ->
+        launchStream(null, index, stripMarkup = shouldStripToolMarkup()) { onEvent ->
             chatRepo.regenerateReduced(
                 chatSessionId = currentSession.id,
                 childMessageId = msgId,
@@ -1250,7 +1380,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         messages[index] = userMsg.copy(text = updatedPrompt)
         val assistantIdx = messages.size
         messages.add(ChatMessage(text = "", fromUser = false))
-        launchStream(index, assistantIdx) { onEvent ->
+        launchStream(index, assistantIdx, stripMarkup = shouldStripToolMarkup()) { onEvent ->
             chatRepo.editMessageReduced(
                 chatSessionId = currentSession.id,
                 messageId = msgId,
@@ -1350,10 +1480,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    private fun shouldStripToolMarkup(): Boolean =
+        agentEnabled || (enabledConnectorIds.isNotEmpty() && connectorToolNames.isNotEmpty()) || autoMemoryEnabled
+
     private fun launchStream(
         userIndex: Int?,
         assistantIndex: Int,
         baseText: String = "",
+        stripMarkup: Boolean = agentEnabled,
         block: suspend (onEvent: (DeepSeekChatEvent, DeepSeekChatSnapshot) -> Unit) -> Unit
     ) {
         activeJob?.cancel()
@@ -1372,7 +1506,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         activeJob = viewModelScope.launch {
             try {
                 block { event, snapshot ->
-                    applyEvent(event, snapshot, userIndex, assistantIndex, baseText, stripAgentMarkup = agentEnabled)
+                    applyEvent(event, snapshot, userIndex, assistantIndex, baseText, stripAgentMarkup = stripMarkup)
                 }
             } catch (_: CancellationException) {
                 if (messages.getOrNull(assistantIndex)?.messageId != null) {
@@ -1390,6 +1524,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 activeResponseMessageId = null
                 stopUsageTicker()
                 updateUsageMetrics()
+                indexUiMessages(session?.id, messages)
                 loadSessionsPage(append = false)
                 viewModelScope.launch { chatRepo.prewarmProof() }
             }
@@ -1430,17 +1565,24 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 val nextText = if (baseText.isBlank()) visible else baseText + visible
                 val nextThinking = snapshot.thinkingText.ifBlank { current.thinking }
                 val nextSearch = snapshot.searchSummary.ifBlank { current.searchSummary }
+                val nextBlocks = if (baseText.isBlank() && snapshot.blocks.isNotEmpty()) {
+                    filterStreamBlocks(snapshot.blocks, stripAgentMarkup, isStreaming = true)
+                } else {
+                    current.blocks
+                }
                 val nextStatus = snapshot.responseStatus ?: current.status
                 if (
                     nextText != current.text ||
                     nextThinking != current.thinking ||
                     nextSearch != current.searchSummary ||
+                    nextBlocks != current.blocks ||
                     nextStatus != current.status
                 ) {
                     messages[assistantIndex] = current.copy(
                         text = nextText,
                         thinking = nextThinking,
                         searchSummary = nextSearch,
+                        blocks = nextBlocks,
                         status = nextStatus
                     )
                 }
@@ -1463,11 +1605,27 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }
             is DeepSeekChatEvent.Finished -> {
                 freezeTurnElapsed()
-                if (stripAgentMarkup) {
-                    val activeMsg = messages.getOrNull(assistantIndex)
-                    if (activeMsg != null) {
+                val activeMsg = messages.getOrNull(assistantIndex)
+                if (activeMsg != null) {
+                    val finalText = if (stripAgentMarkup) {
+                        DeepSeekToolParser.stripMarkup(activeMsg.text, isStreaming = false)
+                    } else {
+                        activeMsg.text
+                    }
+                    val sourceBlocks = if (baseText.isBlank() && snapshot.blocks.isNotEmpty()) {
+                        snapshot.blocks
+                    } else {
+                        activeMsg.blocks
+                    }
+                    val finalBlocks = if (baseText.isBlank() && sourceBlocks.isNotEmpty()) {
+                        filterStreamBlocks(sourceBlocks, stripAgentMarkup, isStreaming = false)
+                    } else {
+                        activeMsg.blocks
+                    }
+                    if (finalText != activeMsg.text || finalBlocks != activeMsg.blocks) {
                         messages[assistantIndex] = activeMsg.copy(
-                            text = DeepSeekToolParser.stripMarkup(activeMsg.text, isStreaming = false)
+                            text = finalText,
+                            blocks = finalBlocks
                         )
                     }
                 }
@@ -1483,6 +1641,23 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     private fun mightContainAgentMarkup(text: String): Boolean =
         text.contains("```") || text.contains('<') || text.endsWith('`')
+
+    private fun filterStreamBlocks(
+        blocks: List<ChatStreamBlock>,
+        stripAgentMarkup: Boolean,
+        isStreaming: Boolean
+    ): List<ChatStreamBlock> = blocks.mapNotNull { block ->
+        if (block.type == ChatBlockType.RESPONSE) {
+            val cleaned = if (stripAgentMarkup && (!isStreaming || mightContainAgentMarkup(block.text))) {
+                DeepSeekToolParser.stripMarkup(block.text, isStreaming = isStreaming)
+            } else {
+                block.text
+            }
+            if (cleaned.isBlank()) null else block.copy(text = cleaned)
+        } else {
+            block
+        }
+    }
 
     private fun startUsageTicker() {
         usageTickerJob?.cancel()
@@ -1895,6 +2070,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 activeResponseMessageId = null
                 stopUsageTicker()
                 updateUsageMetrics()
+                indexUiMessages(session?.id, messages)
                 loadSessionsPage(append = false)
                 completionDone.complete(Unit)
                 if (!readyMessageId.isCompleted) readyMessageId.cancel()

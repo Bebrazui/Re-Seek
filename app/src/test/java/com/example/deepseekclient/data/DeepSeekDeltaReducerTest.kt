@@ -131,6 +131,65 @@ class DeepSeekDeltaReducerTest {
         assertEquals(0.3412f, snap.tokenStats.contextProgress ?: -1f, 0.0001f)
     }
 
+    @Test fun preservesAlternatingThinkSearchAndResponseBlocksInOrder() {
+        val reducer = DeepSeekDeltaReducer()
+        val frames = listOf(
+            delta("response/fragments", "APPEND", """[{"type":"THINK","id":1,"content":"Думаю 1"}]"""),
+            delta("response/fragments", "APPEND", """[{"type":"SEARCH","id":2,"queries":[{"query":"Нижневартовск погода"}]}]"""),
+            delta("response/fragments", "APPEND", """[{"type":"THINK","id":3,"content":"Анализирую поиск"}]"""),
+            delta("response/fragments", "APPEND", """[{"type":"TOOL_SEARCH","id":4,"queries":[{"query":"уточнение"}]}]"""),
+            delta("response/fragments", "APPEND", """[{"type":"RESPONSE","id":5,"content":"Сейчас -5."}]""")
+        )
+        frames.forEach { assertTrue(reducer.apply(it)) }
+        val snap = reducer.snapshot()
+        assertEquals(5, snap.blocks.size)
+        assertEquals(ChatBlockType.THINK, snap.blocks[0].type)
+        assertEquals("Думаю 1", snap.blocks[0].text)
+        assertEquals(ChatBlockType.SEARCH, snap.blocks[1].type)
+        assertTrue(snap.blocks[1].text.contains("Нижневартовск погода"))
+        assertEquals(ChatBlockType.THINK, snap.blocks[2].type)
+        assertEquals("Анализирую поиск", snap.blocks[2].text)
+        assertEquals(ChatBlockType.SEARCH, snap.blocks[3].type)
+        assertTrue(snap.blocks[3].text.contains("уточнение"))
+        assertEquals(ChatBlockType.RESPONSE, snap.blocks[4].type)
+        assertEquals("Сейчас -5.", snap.blocks[4].text)
+
+        val historyJson = """
+            {
+              "data": {
+                "biz_data": {
+                  "chat_session": {"id": "s1", "title": "Погода"},
+                  "chat_messages": [
+                    {
+                      "message_id": 10,
+                      "parent_id": 9,
+                      "role": "ASSISTANT",
+                      "status": "FINISHED",
+                      "fragments": [
+                        {"type": "THINK", "content": "Шаг A"},
+                        {"type": "THINK", "content": " + B"},
+                        {"type": "SEARCH", "queries": [{"query": "forecast"}]},
+                        {"type": "THINK", "content": "Шаг C"},
+                        {"type": "RESPONSE", "content": "Ответ"}
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val parsed = ChatHistoryParser.parse(historyJson)
+        val msgBlocks = parsed.messages.single().blocks
+        assertEquals(4, msgBlocks.size)
+        assertEquals(ChatBlockType.THINK, msgBlocks[0].type)
+        assertEquals("Шаг A + B", msgBlocks[0].text)
+        assertEquals(ChatBlockType.SEARCH, msgBlocks[1].type)
+        assertEquals(ChatBlockType.THINK, msgBlocks[2].type)
+        assertEquals("Шаг C", msgBlocks[2].text)
+        assertEquals(ChatBlockType.RESPONSE, msgBlocks[3].type)
+        assertEquals("Ответ", msgBlocks[3].text)
+    }
+
     private fun delta(path: String, operation: String, jsonValue: String): DeepSeekChatEvent.Delta =
         DeepSeekChatEvent.Delta(path, operation, JSONObject("""{"value":$jsonValue}""").get("value"))
 }

@@ -5,7 +5,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
-/** Fields match CreateEmailVerificationCodeRequest serializer yh3.java. */
+/** Request payload for creating an email verification code. */
 data class CreateEmailCodePayload(
     val email: String,
     val locale: String,
@@ -34,7 +34,7 @@ data class CheckEmailCodePayload(val email: String, val code: String) {
     fun toJson() = JSONObject().put("email", email).put("email_verification_code", code)
 }
 
-/** Fields match CreateSmsVerificationCodeRequest serializer ni3.java. */
+/** Request payload for creating an SMS verification code. */
 data class CreateSmsCodePayload(
     val mobileNumber: String,
     val ticket: String? = null,
@@ -73,7 +73,7 @@ data class CheckSmsCodePayload(
     }
 }
 
-/** Captcha mode used by official APK (`dt1.java` + `dt0.rememberCaptchaProvider`). */
+/** Supported interactive captcha verification modes. */
 enum class CaptchaMethod { NONE, HCAPTCHA, SHUMEI }
 
 /** Real tokens and Shumei identity must come from the official human-verification integrations. */
@@ -83,7 +83,7 @@ interface AuthHumanVerificationProvider {
     suspend fun deviceId(): String
 }
 
-/** Exact email registration payload from di9/bi9/gi9/ei9. */
+/** Email registration request payload. */
 data class EmailRegistration(
     val region: String,
     val locale: String,
@@ -106,7 +106,7 @@ data class EmailRegistration(
 }
 
 
-/** Email/password login DTO from UsersLoginWithEmailAndPwdRequest (s2c.java). */
+/** Email/password login request payload. */
 data class EmailPasswordLogin(
     val email: String,
     val password: String,
@@ -123,7 +123,7 @@ data class EmailPasswordLogin(
     }
 }
 
-/** Phone/password login DTO from UsersLoginWithPhoneAndPwdRequest (v2c.java). */
+/** Phone/password login request payload. */
 data class PhonePasswordLogin(
     val mobile: String,
     val password: String,
@@ -142,7 +142,7 @@ data class PhonePasswordLogin(
     }
 }
 
-/** SMS login DTO from UsersLoginByMobileSmsRequest (m2c.java). */
+/** SMS login request payload. */
 data class SmsLogin(
     val mobileNumber: String,
     val smsVerificationCode: String,

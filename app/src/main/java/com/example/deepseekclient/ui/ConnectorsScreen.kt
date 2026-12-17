@@ -574,6 +574,24 @@ private fun ConnectorTokenDialog(
                     color = du.bgCode,
                     border = BorderStroke(1.dp, du.borderSubtle)
                 ) {
+                    Text(
+                        text = if (manifest.hosts.isNotEmpty()) {
+                            "Токен будет привязан к хостам: ${manifest.hosts.joinToString(", ")}"
+                        } else {
+                            "Хосты не указаны — запросы с токеном будут заблокированы"
+                        },
+                        color = du.textMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                    color = du.bgCode,
+                    border = BorderStroke(1.dp, du.borderSubtle)
+                ) {
                     BasicTextField(
                         value = value,
                         onValueChange = onValueChange,

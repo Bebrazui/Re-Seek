@@ -1,7 +1,16 @@
 package com.example.deepseekclient.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -30,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +82,7 @@ fun LiveVoiceScreen(
     onClose: () -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
+    val easeOut = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
     val rawLevel = when (state.phase) {
         LiveVoicePhase.SPEAKING -> state.speakerLevel
         LiveVoicePhase.LISTENING -> state.micLevel
@@ -79,7 +90,7 @@ fun LiveVoiceScreen(
     }.coerceIn(0f, 1f)
     val smoothLevel by animateFloatAsState(
         targetValue = rawLevel,
-        animationSpec = tween(durationMillis = 70),
+        animationSpec = tween(durationMillis = 70, easing = easeOut),
         label = "voiceLevel"
     )
 
@@ -126,21 +137,36 @@ fun LiveVoiceScreen(
 
             Spacer(Modifier.height(18.dp))
 
-            Text(
-                text = phaseText,
-                color = if (state.phase == LiveVoicePhase.ERROR) du.accentDanger else du.textMuted,
-                style = MaterialTheme.typography.labelLarge
-            )
-
-            if (state.timingSummary.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
+            AnimatedContent(
+                targetState = phaseText,
+                transitionSpec = {
+                    fadeIn(tween(180, easing = easeOut)) togetherWith
+                        fadeOut(tween(120, easing = easeOut))
+                },
+                label = "voicePhaseText"
+            ) { label ->
                 Text(
-                    text = state.timingSummary,
-                    color = du.textDim,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                    textAlign = TextAlign.Center
+                    text = label,
+                    color = if (state.phase == LiveVoicePhase.ERROR) du.accentDanger else du.textMuted,
+                    style = MaterialTheme.typography.labelLarge
                 )
+            }
+
+            AnimatedVisibility(
+                visible = state.timingSummary.isNotBlank(),
+                enter = fadeIn(tween(180, easing = easeOut)) + expandVertically(tween(200, easing = easeOut)),
+                exit = fadeOut(tween(120, easing = easeOut)) + shrinkVertically(tween(140, easing = easeOut))
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = state.timingSummary,
+                        color = du.textDim,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
 
             Spacer(Modifier.height(26.dp))
@@ -163,7 +189,11 @@ fun LiveVoiceScreen(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (!state.errorText.isNullOrBlank()) {
+                AnimatedVisibility(
+                    visible = !state.errorText.isNullOrBlank(),
+                    enter = fadeIn(tween(200, easing = easeOut)) + expandVertically(tween(220, easing = easeOut)),
+                    exit = fadeOut(tween(140, easing = easeOut)) + shrinkVertically(tween(160, easing = easeOut))
+                ) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(ThemeTokens.RadiusLg),
@@ -175,7 +205,7 @@ fun LiveVoiceScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = state.errorText,
+                                text = state.errorText.orEmpty(),
                                 color = du.accentDanger,
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -190,7 +220,11 @@ fun LiveVoiceScreen(
                     }
                 }
 
-                if (state.userTranscript.isNotBlank()) {
+                AnimatedVisibility(
+                    visible = state.userTranscript.isNotBlank(),
+                    enter = fadeIn(tween(200, easing = easeOut)) + expandVertically(tween(220, easing = easeOut)),
+                    exit = fadeOut(tween(140, easing = easeOut)) + shrinkVertically(tween(160, easing = easeOut))
+                ) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(ThemeTokens.RadiusLg),
@@ -213,37 +247,47 @@ fun LiveVoiceScreen(
                     }
                 }
 
-                if (state.assistantSubtitle.isNotBlank()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(ThemeTokens.RadiusLg),
-                        color = du.bgCode,
-                        border = BorderStroke(1.dp, du.borderSubtle)
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text(
-                                text = "Ответ",
-                                color = du.textDim,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = state.assistantSubtitle,
-                                color = du.textBody,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                AnimatedContent(
+                    targetState = state.assistantSubtitle.isNotBlank(),
+                    transitionSpec = {
+                        (fadeIn(tween(200, easing = easeOut)) togetherWith
+                            fadeOut(tween(140, easing = easeOut)))
+                            .using(SizeTransform(clip = false))
+                    },
+                    label = "voiceAssistantBlock"
+                ) { hasSubtitle ->
+                    if (hasSubtitle) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+                            color = du.bgCode,
+                            border = BorderStroke(1.dp, du.borderSubtle)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text(
+                                    text = "Ответ",
+                                    color = du.textDim,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = state.assistantSubtitle,
+                                    color = du.textBody,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
                         }
+                    } else if (state.userTranscript.isBlank() && state.errorText.isNullOrBlank()) {
+                        Text(
+                            text = "Скажите фразу и сделайте короткую паузу — ответ озвучится автоматически.",
+                            color = du.textDim,
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 20.dp)
+                        )
                     }
-                } else if (state.userTranscript.isBlank() && state.errorText.isNullOrBlank()) {
-                    Text(
-                        text = "Скажите фразу и сделайте короткую паузу — ответ озвучится автоматически.",
-                        color = du.textDim,
-                        style = MaterialTheme.typography.bodySmall,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 20.dp)
-                    )
                 }
             }
 

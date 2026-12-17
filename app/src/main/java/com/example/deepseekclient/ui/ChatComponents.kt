@@ -2,14 +2,18 @@ package com.example.deepseekclient.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -87,18 +91,25 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.deepseekclient.data.ChatMessageSearchMatch
 import com.example.deepseekclient.data.ChatSession
 import com.example.deepseekclient.data.MemoryFact
 import com.example.deepseekclient.data.MemoryFactPolicy
@@ -162,8 +173,11 @@ fun ChatDrawerContent(
     onSelectWorkspace: (String?) -> Unit = {},
     onCreateWorkspace: () -> Unit = {},
     onEditWorkspace: (Workspace) -> Unit = {},
+    searchMatches: Map<String, ChatMessageSearchMatch> = emptyMap(),
+    indexingSearch: Boolean = false,
+    onSearchQueryChanged: (String) -> Unit = {},
     onNewChat: () -> Unit,
-    onSelectSession: (ChatSession) -> Unit,
+    onSelectSession: (ChatSession, String) -> Unit,
     onDeleteSession: (ChatSession) -> Unit,
     onLoadMore: () -> Unit,
     connectorsCount: Int,
@@ -173,23 +187,27 @@ fun ChatDrawerContent(
     onLogout: () -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
+    val easeOut = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
     var searchQuery by remember { mutableStateOf("") }
     var searchFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(searchQuery) {
+        onSearchQueryChanged(searchQuery)
+    }
     var plusAngle by remember { mutableFloatStateOf(0f) }
     val animatedPlusAngle by animateFloatAsState(
         targetValue = plusAngle,
-        animationSpec = tween(durationMillis = 360, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)),
+        animationSpec = tween(durationMillis = 360, easing = easeOut),
         label = "plusRotate"
     )
     var themeAngle by remember { mutableFloatStateOf(0f) }
     val animatedThemeAngle by animateFloatAsState(
         targetValue = themeAngle,
-        animationSpec = tween(durationMillis = 680, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)),
+        animationSpec = tween(durationMillis = 680, easing = easeOut),
         label = "themeRotate"
     )
     val searchIconAngle by animateFloatAsState(
         targetValue = if (searchFocused) -12f else 0f,
-        animationSpec = tween(durationMillis = 240),
+        animationSpec = tween(durationMillis = 240, easing = easeOut),
         label = "searchIconAngle"
     )
 
@@ -202,10 +220,17 @@ fun ChatDrawerContent(
     val filtered = if (q.isEmpty()) {
         scopedSessions
     } else {
-        scopedSessions.filter {
-            (it.title ?: "Без названия").contains(q, ignoreCase = true) ||
-                it.id.contains(q, ignoreCase = true)
-        }
+        scopedSessions
+            .filter { item ->
+                val titleHit = (item.title ?: "Без названия").contains(q, ignoreCase = true) ||
+                    item.id.contains(q, ignoreCase = true)
+                titleHit || searchMatches.containsKey(item.id)
+            }
+            .sortedByDescending { item ->
+                val titleHit = (item.title ?: "Без названия").contains(q, ignoreCase = true)
+                val msgHits = searchMatches[item.id]?.matchCount ?: 0
+                (if (titleHit) 10_000 else 0) + msgHits
+            }
     }
 
     ModalDrawerSheet(
@@ -268,7 +293,7 @@ fun ChatDrawerContent(
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Поиск по чатам",
+                                text = "Поиск по чатам и сообщениям",
                                 color = du.textDim,
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -284,7 +309,11 @@ fun ChatDrawerContent(
                                 .onFocusChanged { searchFocused = it.isFocused }
                         )
                     }
-                    if (searchQuery.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = searchQuery.isNotEmpty(),
+                        enter = fadeIn(tween(180, easing = easeOut)),
+                        exit = fadeOut(tween(130, easing = easeOut))
+                    ) {
                         Icon(
                             imageVector = AppIcons.Close,
                             contentDescription = "Очистить поиск",
@@ -485,12 +514,26 @@ fun ChatDrawerContent(
 
             Spacer(Modifier.height(10.dp))
 
-            if (loading && sessions.isEmpty()) {
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    color = du.accent,
-                    trackColor = du.borderSubtle
-                )
+            AnimatedVisibility(
+                visible = (loading && sessions.isEmpty()) || (indexingSearch && q.length >= 2),
+                enter = fadeIn(tween(180, easing = easeOut)) + expandVertically(tween(200, easing = easeOut)),
+                exit = fadeOut(tween(140, easing = easeOut)) + shrinkVertically(tween(160, easing = easeOut))
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    if (indexingSearch && q.length >= 2) {
+                        Text(
+                            text = "Поиск по сообщениям…",
+                            color = du.textDim,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
+                        )
+                    }
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = du.accent,
+                        trackColor = du.borderSubtle
+                    )
+                }
             }
             errorText?.let { msg ->
                 Text(
@@ -505,7 +548,7 @@ fun ChatDrawerContent(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                if (filtered.isEmpty() && !loading) {
+                if (filtered.isEmpty() && !loading && !indexingSearch) {
                     item {
                         Text(
                             text = if (searchQuery.isBlank()) "История диалогов пуста" else "Ничего не найдено",
@@ -518,33 +561,62 @@ fun ChatDrawerContent(
                 }
                 items(filtered, key = { it.id }) { item ->
                     val isActive = item.id == activeSessionId
-                    Row(
+                    val match = if (q.length >= 2) searchMatches[item.id] else null
+                    val bgColor by animateColorAsState(
+                        targetValue = if (isActive) du.bgActive else du.bgSidebar,
+                        animationSpec = tween(180, easing = easeOut),
+                        label = "sessionBg"
+                    )
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
-                            .background(if (isActive) du.bgActive else du.bgSidebar)
-                            .clickable { onSelectSession(item) }
-                            .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .background(bgColor)
+                            .clickable { onSelectSession(item, if (match != null) q else "") }
+                            .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp)
                     ) {
-                        Text(
-                            text = item.title ?: "Без названия",
-                            color = if (isActive) du.textPrimary else du.textMuted,
-                            fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = { onDeleteSession(item) },
-                            modifier = Modifier.size(28.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = AppIcons.Delete,
-                                contentDescription = "Удалить чат",
-                                tint = du.textDim,
-                                modifier = Modifier.size(14.dp)
+                            Text(
+                                text = item.title ?: "Без названия",
+                                color = if (isActive) du.textPrimary else du.textMuted,
+                                fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (match != null && match.matchCount > 1) {
+                                Text(
+                                    text = "${match.matchCount}",
+                                    color = du.textDim,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDeleteSession(item) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Delete,
+                                    contentDescription = "Удалить чат",
+                                    tint = du.textDim,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                        if (match != null) {
+                            val prefix = if (match.fromUser) "Вы: " else "Ответ: "
+                            Text(
+                                text = buildHighlightedSnippet(prefix, match.snippet, q, du.textPrimary),
+                                color = du.textDim,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp, end = 8.dp)
                             )
                         }
                     }
@@ -943,7 +1015,13 @@ fun DeepUpgradeComposer(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (attachments.isNotEmpty()) {
+                AnimatedVisibility(
+                    visible = attachments.isNotEmpty(),
+                    enter = fadeIn(tween(200, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))) +
+                        expandVertically(tween(220, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))),
+                    exit = fadeOut(tween(140, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))) +
+                        shrinkVertically(tween(160, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)))
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1398,9 +1476,21 @@ private fun DeepUpgradeModal(
     content: @Composable () -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
+    val alpha = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(22f) }
+    LaunchedEffect(Unit) {
+        val ease = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+        launch { alpha.animateTo(1f, tween(200, easing = ease)) }
+        launch { offsetY.animateTo(0f, tween(220, easing = ease)) }
+    }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    this.alpha = alpha.value
+                    this.translationY = offsetY.value
+                },
             shape = RoundedCornerShape(ThemeTokens.RadiusXl),
             color = du.bgSurface,
             border = BorderStroke(1.dp, du.borderDefault)
@@ -1592,9 +1682,15 @@ fun ToolApprovalDialog(
                 text = approval.title,
                 color = du.textPrimary,
                 style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        approval.warningText?.let { warning ->
+            Text(
+                text = warning,
+                color = du.accentDanger,
+                style = MaterialTheme.typography.labelSmall
             )
         }
 
@@ -1602,16 +1698,23 @@ fun ToolApprovalDialog(
             shape = RoundedCornerShape(ThemeTokens.RadiusMd),
             color = du.bgCode,
             border = BorderStroke(1.dp, du.borderSubtle),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 260.dp)
         ) {
-            Text(
-                text = approval.detail.take(500),
-                color = du.textMuted,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-                modifier = Modifier.padding(10.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = approval.detail,
+                    color = du.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+            }
         }
 
         Row(
@@ -1623,8 +1726,10 @@ fun ToolApprovalDialog(
                 onDecision(ToolApprovalDecision.DENY)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                ModalGhostButton("Всегда") {
-                    onDecision(ToolApprovalDecision.ALLOW_CHAT)
+                if (approval.allowAlways) {
+                    ModalGhostButton("Всегда") {
+                        onDecision(ToolApprovalDecision.ALLOW_CHAT)
+                    }
                 }
                 ModalPrimaryPill("Выполнить") {
                     onDecision(ToolApprovalDecision.ALLOW_ONCE)
@@ -1749,16 +1854,26 @@ fun DeepUpgradeSettingsScreen(
 
             HorizontalDivider(color = du.borderSubtle)
 
+            val settingsTabEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+            AnimatedContent(
+                targetState = activeTab,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    (fadeIn(tween(200, easing = settingsTabEase)) togetherWith
+                        fadeOut(tween(140, easing = settingsTabEase)))
+                        .using(SizeTransform(clip = false))
+                },
+                label = "settingsTab"
+            ) { tab ->
             Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                if (activeTab == 0) {
+                if (tab == 0) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val scalePct = (uiScaleDraft * 100f).roundToInt()
                         Row(
@@ -1974,7 +2089,7 @@ fun DeepUpgradeSettingsScreen(
                             }
                         }
                     }
-                } else if (activeTab == 1) {
+                } else if (tab == 1) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2149,6 +2264,7 @@ fun DeepUpgradeSettingsScreen(
                         onAddClick = { addPickerForKind = PickerTargetKind.FILE }
                     )
                 }
+            }
             }
         }
     }
@@ -2434,17 +2550,28 @@ private fun SettingsTabPill(
     onClick: () -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
+    val easeOut = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) du.bgSurfaceSub else du.bgCode,
+        animationSpec = tween(180, easing = easeOut),
+        label = "tabPillBg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) du.textPrimary else du.textMuted,
+        animationSpec = tween(180, easing = easeOut),
+        label = "tabPillFg"
+    )
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
-            .background(if (selected) du.bgSurfaceSub else du.bgCode)
+            .background(bgColor)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            color = if (selected) du.textPrimary else du.textMuted,
+            color = textColor,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1,
@@ -2457,10 +2584,21 @@ private fun SettingsTabPill(
 @Composable
 private fun SettingsChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val du = MaterialTheme.deepUpgrade
+    val easeOut = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) du.accentSoft else du.bgCode,
+        animationSpec = tween(180, easing = easeOut),
+        label = "chipBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) du.borderDefault else du.borderSubtle,
+        animationSpec = tween(180, easing = easeOut),
+        label = "chipBorder"
+    )
     Surface(
         shape = RoundedCornerShape(ThemeTokens.RadiusPill),
-        color = if (selected) du.accentSoft else du.bgCode,
-        border = BorderStroke(1.dp, if (selected) du.borderDefault else du.borderSubtle),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
             .clickable(onClick = onClick)
@@ -2473,6 +2611,51 @@ private fun SettingsChoiceChip(label: String, selected: Boolean, onClick: () -> 
             softWrap = false,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
         )
+    }
+}
+
+private fun buildHighlightedSnippet(
+    prefix: String,
+    snippet: String,
+    query: String,
+    highlightColor: Color
+): AnnotatedString {
+    val cleanQuery = query.trim()
+    val tokens = if (snippet.contains(cleanQuery, ignoreCase = true)) {
+        listOf(cleanQuery)
+    } else {
+        cleanQuery.split(Regex("\\s+")).filter { it.length >= 2 }
+    }
+    return buildAnnotatedString {
+        append(prefix)
+        if (tokens.isEmpty()) {
+            append(snippet)
+            return@buildAnnotatedString
+        }
+        val boldStyle = SpanStyle(color = highlightColor, fontWeight = FontWeight.SemiBold)
+        var cursor = 0
+        while (cursor < snippet.length) {
+            var bestIdx = Int.MAX_VALUE
+            var bestLen = 0
+            tokens.forEach { tok ->
+                val idx = snippet.indexOf(tok, startIndex = cursor, ignoreCase = true)
+                if (idx >= 0 && idx < bestIdx) {
+                    bestIdx = idx
+                    bestLen = tok.length
+                }
+            }
+            if (bestIdx == Int.MAX_VALUE || bestLen <= 0) {
+                append(snippet.substring(cursor))
+                break
+            }
+            if (bestIdx > cursor) {
+                append(snippet.substring(cursor, bestIdx))
+            }
+            withStyle(boldStyle) {
+                append(snippet.substring(bestIdx, bestIdx + bestLen))
+            }
+            cursor = bestIdx + bestLen
+        }
     }
 }
 

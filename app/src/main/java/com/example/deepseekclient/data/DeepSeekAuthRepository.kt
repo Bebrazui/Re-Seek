@@ -117,12 +117,22 @@ class DeepSeekAuthRepository(
 
     private suspend fun executeLogin(request: Request): DeepSeekLoginResult = transport.execute(request).use { response ->
         val body = response.body?.string().orEmpty()
+        val rotatedKeyHeader = response.header("x-request-encryption-public-key")
+            ?: response.header("x-encryption-public-key")
+        if (!rotatedKeyHeader.isNullOrBlank()) {
+            DeepSeekAuthKey.updatePublicKeyBase64(rotatedKeyHeader)
+        }
         if (!response.isSuccessful) {
+            val isKeyMismatch = request.header("x-request-encryption-key") != null &&
+                isEncryptionRejection(response.code, body)
+            val msg = if (isKeyMismatch) {
+                "Сервер отклонил зашифрованный запрос (HTTP ${response.code} — возможно, обновился RSA-ключ шифрования)"
+            } else {
+                "HTTP ${response.code}: ${body.take(180).ifBlank { "пустой ответ" }}"
+            }
             return DeepSeekLoginResult(
                 response.code,
-                DeepSeekLoginOutcome.Rejected(
-                    message = "HTTP ${response.code}: ${body.take(180).ifBlank { "пустой ответ" }}"
-                )
+                DeepSeekLoginOutcome.Rejected(message = msg)
             )
         }
         val parsed = try {
@@ -288,5 +298,15 @@ class DeepSeekAuthRepository(
         } catch (_: Exception) {
             AuthOperationResult(statusCode, httpOk, message = if (httpOk) null else "HTTP $statusCode: ${rawBody.take(180)}")
         }
+    }
+
+    private fun isEncryptionRejection(statusCode: Int, body: String): Boolean {
+        if (statusCode != 400 && statusCode != 422 && statusCode != 403) return false
+        val lower = body.lowercase()
+        return lower.contains("decrypt") ||
+            lower.contains("encryption") ||
+            lower.contains("rsa") ||
+            lower.contains("cipher") ||
+            lower.contains("x-request-encryption-key")
     }
 }

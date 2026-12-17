@@ -573,6 +573,22 @@ object AppIcons {
         }
     }
 
+    val Work: ImageVector by lazy {
+        stroke16("Work", strokeWidth = 1.35f) {
+            moveTo(8f, 2.5f)
+            lineTo(13.5f, 5.4f)
+            lineTo(8f, 8.3f)
+            lineTo(2.5f, 5.4f)
+            close()
+            moveTo(2.5f, 8.1f)
+            lineTo(8f, 11f)
+            lineTo(13.5f, 8.1f)
+            moveTo(2.5f, 10.8f)
+            lineTo(8f, 13.7f)
+            lineTo(13.5f, 10.8f)
+        }
+    }
+
     private fun stroke16(
         name: String,
         strokeWidth: Float = 1.5f,

@@ -1,17 +1,22 @@
 package com.example.deepseekclient.ui
 
 import com.example.deepseekclient.data.AgentToolEvent
+import com.example.deepseekclient.data.ChatBlockType
 import com.example.deepseekclient.data.ChatHistoryMessage
 import com.example.deepseekclient.data.DeepSeekToolParser
 
-private const val USER_REQUEST_MARKER = "\n\n[Запрос пользователя]\n"
+private val USER_REQUEST_MARKERS = listOf(
+    "\n\n[Запрос пользователя]\n",
+    "\n\n[Речь пользователя]\n"
+)
 private val DIRECTIVE_PREFIXES = listOf(
     "[СИСТЕМНАЯ СРЕДА:",
     "[КОННЕКТОРЫ]",
     "[РАБОЧЕЕ ПРОСТРАНСТВО:",
     "[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ]",
     "[АВТОПАМЯТЬ",
-    "[НАСТРОЙКИ ОТВЕТА]"
+    "[НАСТРОЙКИ ОТВЕТА]",
+    "[ГОЛОСОВОЙ LIVE-РЕЖИМ]"
 )
 private const val TOOL_OUTPUT_MARKER = "[TOOL OUTPUT]\n"
 
@@ -42,7 +47,11 @@ object ChatHistoryMapper {
                     parentId = item.parentId
                 )
             } else {
-                val calls = DeepSeekToolParser.extractToolCalls(item.content)
+                val calls = DeepSeekToolParser.extractToolCalls(
+                    raw = item.content,
+                    allowedTools = DeepSeekToolParser.ALLOWED_TOOLS + DeepSeekToolParser.MEMORY_TOOLS,
+                    allowDottedTools = true
+                )
                 val placeholderEvents = calls.map { call ->
                     AgentToolEvent(
                         tool = call.tool,
@@ -53,6 +62,14 @@ object ChatHistoryMapper {
                         running = false
                     )
                 }
+                val cleanedBlocks = item.blocks.mapNotNull { block ->
+                    if (block.type == ChatBlockType.RESPONSE) {
+                        val stripped = DeepSeekToolParser.stripMarkup(block.text, isStreaming = false)
+                        if (stripped.isBlank()) null else block.copy(text = stripped)
+                    } else {
+                        block
+                    }
+                }
                 result += ChatMessage(
                     text = DeepSeekToolParser.stripMarkup(item.content, isStreaming = false),
                     fromUser = false,
@@ -62,7 +79,8 @@ object ChatHistoryMapper {
                     parentId = item.parentId,
                     feedback = item.feedback,
                     status = item.status,
-                    toolEvents = placeholderEvents
+                    toolEvents = placeholderEvents,
+                    blocks = cleanedBlocks
                 )
             }
         }
@@ -72,8 +90,13 @@ object ChatHistoryMapper {
     private fun stripAgentDirective(content: String): String {
         val trimmed = content.trimStart()
         if (DIRECTIVE_PREFIXES.none { trimmed.startsWith(it) }) return content
-        val markerIdx = trimmed.indexOf(USER_REQUEST_MARKER)
-        return if (markerIdx >= 0) trimmed.substring(markerIdx + USER_REQUEST_MARKER.length) else content
+        val match = USER_REQUEST_MARKERS
+            .mapNotNull { marker ->
+                val idx = trimmed.indexOf(marker)
+                if (idx >= 0) idx to marker.length else null
+            }
+            .minByOrNull { it.first }
+        return if (match != null) trimmed.substring(match.first + match.second) else content
     }
 
     private data class ParsedToolOutput(
