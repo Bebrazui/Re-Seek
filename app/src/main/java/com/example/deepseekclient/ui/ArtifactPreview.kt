@@ -47,14 +47,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,7 +59,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class ArtifactKind(val badge: String) {
@@ -133,10 +129,10 @@ fun ArtifactCodeBlock(
     isStreaming: Boolean
 ) {
     val du = MaterialTheme.deepUpgrade
-    @Suppress("DEPRECATION")
-    val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
-    var copied by remember { mutableStateOf(false) }
+    val syntaxLang = lang.ifBlank { kind.badge }
+    val highlighted = remember(code, syntaxLang, du.isDark) {
+        CodeSyntaxHighlighter.highlight(code, syntaxLang, du.isDark)
+    }
     var showPreview by remember(isStreaming) { mutableStateOf(!isStreaming) }
     var fullscreenOpen by remember { mutableStateOf(false) }
 
@@ -183,24 +179,12 @@ fun ArtifactCodeBlock(
                         modifier = Modifier.size(14.dp)
                     )
                 }
-                IconButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(code))
-                        copied = true
-                        scope.launch {
-                            delay(1400)
-                            copied = false
-                        }
-                    },
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = if (copied) AppIcons.Check else AppIcons.Copy,
-                        contentDescription = tr("Копировать код", "Copy code"),
-                        tint = if (copied) du.accentOk else du.textMuted,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
+                CodeBlockActionButtons(
+                    code = code,
+                    lang = syntaxLang,
+                    buttonSize = 28.dp,
+                    iconSize = 14.dp
+                )
             }
             HorizontalDivider(color = du.borderSubtle)
 
@@ -226,7 +210,7 @@ fun ArtifactCodeBlock(
             } else {
                 SelectionContainer {
                     Text(
-                        text = code,
+                        text = highlighted,
                         color = du.textPrimary,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.5.sp,
@@ -247,6 +231,7 @@ fun ArtifactCodeBlock(
         FullscreenArtifactDialog(
             kind = kind,
             title = lang.ifBlank { kind.badge },
+            lang = syntaxLang,
             code = code,
             onDismiss = { fullscreenOpen = false }
         )
@@ -385,15 +370,15 @@ private fun SandboxedArtifactWebView(
 private fun FullscreenArtifactDialog(
     kind: ArtifactKind,
     title: String,
+    lang: String,
     code: String,
     onDismiss: () -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
-    @Suppress("DEPRECATION")
-    val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
+    val highlighted = remember(code, lang, du.isDark) {
+        CodeSyntaxHighlighter.highlight(code, lang, du.isDark)
+    }
     var showPreview by remember { mutableStateOf(true) }
-    var copied by remember { mutableStateOf(false) }
     val alpha = remember { Animatable(0f) }
     val offsetY = remember { Animatable(28f) }
     val easeOut = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
@@ -448,24 +433,12 @@ private fun FullscreenArtifactDialog(
                         onSelectPreview = { showPreview = true },
                         onSelectCode = { showPreview = false }
                     )
-                    IconButton(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(code))
-                            copied = true
-                            scope.launch {
-                                delay(1400)
-                                copied = false
-                            }
-                        },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (copied) AppIcons.Check else AppIcons.Copy,
-                            contentDescription = tr("Копировать", "Copy"),
-                            tint = if (copied) du.accentOk else du.textMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                    CodeBlockActionButtons(
+                        code = code,
+                        lang = lang,
+                        buttonSize = 36.dp,
+                        iconSize = 16.dp
+                    )
                 }
                 HorizontalDivider(color = du.borderSubtle)
                 AnimatedContent(
@@ -487,7 +460,7 @@ private fun FullscreenArtifactDialog(
                 } else {
                     SelectionContainer {
                         Text(
-                            text = code,
+                            text = highlighted,
                             color = du.textPrimary,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.5.sp,

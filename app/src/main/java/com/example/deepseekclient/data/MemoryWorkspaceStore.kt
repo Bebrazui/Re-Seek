@@ -36,9 +36,9 @@ data class MemoryUpsertOutcome(
  * Жёсткие ограничения и дедупликация избирательной памяти, чтобы не раздувать контекст модели.
  */
 object MemoryFactPolicy {
-    const val MAX_FACTS = 16
+    const val MAX_FACTS = 10
     const val MAX_FACT_CHARS = 120
-    const val MAX_TOTAL_CHARS = 1200
+    const val MAX_TOTAL_CHARS = 800
     private const val MIN_FACT_CHARS = 4
     private val FORBIDDEN_MARKERS = listOf(
         "```",
@@ -116,21 +116,78 @@ object MemoryFactPolicy {
     fun forgetFacts(existing: List<MemoryFact>, rawQuery: String): Pair<List<MemoryFact>, Int> {
         val cleanQuery = normalizeText(rawQuery).lowercase()
         if (cleanQuery.isBlank()) return existing to 0
-        val tokens = cleanQuery.split(' ').filter { it.length >= 3 }
         val kept = ArrayList<MemoryFact>(existing.size)
         var removed = 0
         existing.forEach { fact ->
-            val textLower = fact.text.lowercase()
-            val matches = textLower.contains(cleanQuery) ||
-                cleanQuery.contains(textLower) ||
-                (tokens.isNotEmpty() && tokens.all { token -> textLower.contains(token) })
-            if (matches) {
+            if (matchesQuery(fact.text, cleanQuery)) {
                 removed++
             } else {
                 kept += fact
             }
         }
         return kept to removed
+    }
+
+    /**
+     * Replaces the first fact matching [rawQuery] with [rawFact].
+     * When nothing matches, falls back to a normal upsert so the fact is not lost.
+     */
+    fun replaceFact(
+        existing: List<MemoryFact>,
+        rawQuery: String,
+        rawFact: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): MemoryUpsertOutcome {
+        val clean = normalizeText(rawFact)
+        if (clean.length < MIN_FACT_CHARS) {
+            return MemoryUpsertOutcome(
+                facts = existing,
+                savedFact = null,
+                replacedExisting = false,
+                evictedCount = 0,
+                skippedReason = "Слишком короткий факт"
+            )
+        }
+        val lower = clean.lowercase()
+        if (FORBIDDEN_MARKERS.any { lower.contains(it) }) {
+            return MemoryUpsertOutcome(
+                facts = existing,
+                savedFact = null,
+                replacedExisting = false,
+                evictedCount = 0,
+                skippedReason = "Недопустимые служебные теги в факте"
+            )
+        }
+        val query = normalizeText(rawQuery).lowercase()
+        if (query.isBlank()) return upsertFact(existing, rawFact, nowMs)
+        val matchIdx = existing.indexOfFirst { matchesQuery(it.text, query) }
+        if (matchIdx < 0) return upsertFact(existing, rawFact, nowMs)
+
+        val previous = existing[matchIdx]
+        val replacement = previous.copy(text = clean, updatedAtMs = nowMs)
+        val updated = existing.filterIndexed { index, _ -> index != matchIdx }.toMutableList()
+        updated += replacement
+
+        var evicted = 0
+        while (updated.size > MAX_FACTS || (updated.size > 1 && totalChars(updated) > MAX_TOTAL_CHARS)) {
+            if (updated.first().id == replacement.id) break
+            updated.removeAt(0)
+            evicted++
+        }
+        return MemoryUpsertOutcome(
+            facts = updated,
+            savedFact = replacement,
+            replacedExisting = true,
+            evictedCount = evicted
+        )
+    }
+
+    private fun matchesQuery(factText: String, cleanQuery: String): Boolean {
+        val textLower = factText.lowercase()
+        val tokens = cleanQuery.split(' ').filter { it.length >= 3 }
+        return textLower.contains(cleanQuery) ||
+            cleanQuery.contains(textLower) ||
+            (tokens.isNotEmpty() && tokens.all { token -> textLower.contains(token) })
     }
 
     fun totalChars(facts: List<MemoryFact>): Int = facts.sumOf { it.text.length }
@@ -171,7 +228,10 @@ class MemoryWorkspaceStore(context: Context) {
     fun createOrUpdateWorkspace(id: String?, name: String, instructions: String): Pair<MemoryWorkspaceSnapshot, Workspace> =
         synchronized(lock) {
             val cleanName = name.trim().ifBlank { "Без названия" }
-            val cleanInstr = instructions.trim()
+            val cleanInstr = TokenEconomy.clampPromptText(
+                instructions,
+                TokenEconomy.MAX_WORKSPACE_INSTRUCTIONS_CHARS
+            )
             val existingIdx = id?.let { targetId -> cached.workspaces.indexOfFirst { it.id == targetId } } ?: -1
             val target = if (existingIdx >= 0) {
                 cached.workspaces[existingIdx].copy(name = cleanName, instructions = cleanInstr)
@@ -220,6 +280,28 @@ class MemoryWorkspaceStore(context: Context) {
         val wsIdx = workspaceId?.let { id -> cached.workspaces.indexOfFirst { it.id == id } } ?: -1
         val currentFacts = if (wsIdx >= 0) cached.workspaces[wsIdx].memoryFacts else cached.globalFacts
         val outcome = MemoryFactPolicy.upsertFact(currentFacts, rawFact)
+        if (outcome.savedFact != null) {
+            update { snap ->
+                if (wsIdx >= 0 && wsIdx < snap.workspaces.size) {
+                    val list = snap.workspaces.toMutableList()
+                    list[wsIdx] = list[wsIdx].copy(memoryFacts = outcome.facts)
+                    snap.copy(workspaces = list)
+                } else {
+                    snap.copy(globalFacts = outcome.facts)
+                }
+            }
+        }
+        outcome
+    }
+
+    fun replaceFactForScope(
+        workspaceId: String?,
+        query: String,
+        rawFact: String
+    ): MemoryUpsertOutcome = synchronized(lock) {
+        val wsIdx = workspaceId?.let { id -> cached.workspaces.indexOfFirst { it.id == id } } ?: -1
+        val currentFacts = if (wsIdx >= 0) cached.workspaces[wsIdx].memoryFacts else cached.globalFacts
+        val outcome = MemoryFactPolicy.replaceFact(currentFacts, query, rawFact)
         if (outcome.savedFact != null) {
             update { snap ->
                 if (wsIdx >= 0 && wsIdx < snap.workspaces.size) {

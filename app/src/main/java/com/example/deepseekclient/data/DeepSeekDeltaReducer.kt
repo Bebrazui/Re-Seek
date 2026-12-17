@@ -53,27 +53,30 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
             val blocks: List<ChatStreamBlock> = emptyList()
         )
 
+        private class BlockBuilder(val type: ChatBlockType) {
+            val text = StringBuilder()
+        }
+
         internal fun extractFragments(fragments: JSONArray): ExtractedFragments {
             val answer = StringBuilder()
             val thinking = StringBuilder()
             val search = StringBuilder()
-            val blocks = ArrayList<ChatStreamBlock>()
+            val blocks = ArrayList<BlockBuilder>()
 
             fun pushBlock(type: ChatBlockType, chunk: String) {
                 if (chunk.isEmpty()) return
                 val last = blocks.lastOrNull()
                 if (last != null && last.type == type) {
-                    val combined = if (type == ChatBlockType.SEARCH &&
-                        !last.text.endsWith('\n') &&
-                        !chunk.startsWith('\n')
+                    if (type == ChatBlockType.SEARCH &&
+                        last.text.isNotEmpty() &&
+                        last.text[last.text.length - 1] != '\n' &&
+                        chunk[0] != '\n'
                     ) {
-                        last.text + "\n" + chunk
-                    } else {
-                        last.text + chunk
+                        last.text.append('\n')
                     }
-                    blocks[blocks.lastIndex] = last.copy(text = combined)
+                    last.text.append(chunk)
                 } else {
-                    blocks += ChatStreamBlock(type = type, text = chunk)
+                    blocks += BlockBuilder(type).apply { text.append(chunk) }
                 }
             }
 
@@ -103,8 +106,8 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
                 }
             }
             val normalizedBlocks = blocks.mapNotNull { block ->
-                val text = if (block.type == ChatBlockType.SEARCH) block.text.trim() else block.text
-                if (text.isEmpty()) null else block.copy(text = text)
+                val text = block.text.toString().let { if (block.type == ChatBlockType.SEARCH) it.trim() else it }
+                if (text.isEmpty()) null else ChatStreamBlock(type = block.type, text = text)
             }
             return ExtractedFragments(
                 responseText = answer.toString(),

@@ -365,6 +365,7 @@ fun ChatScreen(
                 onToggleTheme = viewModel::toggleTheme,
                 onOpenSettings = {
                     scope.launch { drawerState.close() }
+                    viewModel.refreshTokenStats()
                     showSettingsDialog = true
                 },
                 onLogout = {
@@ -490,6 +491,7 @@ fun ChatScreen(
                             text = { Text(tr("Настройки", "Settings"), color = du.textBody) },
                             onClick = {
                                 showMoreMenu = false
+                                viewModel.refreshTokenStats()
                                 showSettingsDialog = true
                             }
                         )
@@ -686,6 +688,11 @@ fun ChatScreen(
                             onOpenAttachSheet = { showAttachSheet = true },
                             thinkingEnabled = viewModel.thinkingEnabled,
                             onToggleThinking = { viewModel.thinkingEnabled = !viewModel.thinkingEnabled },
+                            reasoningLevel = viewModel.reasoningLevel,
+                            onReasoningLevelChange = { level ->
+                                viewModel.changeReasoningLevel(level)
+                                if (!viewModel.thinkingEnabled) viewModel.thinkingEnabled = true
+                            },
                             searchEnabled = viewModel.searchEnabled,
                             onToggleSearch = { viewModel.searchEnabled = !viewModel.searchEnabled },
                             agentEnabled = viewModel.agentEnabled,
@@ -725,7 +732,16 @@ fun ChatScreen(
                 initialCustomPickers = viewModel.customPickers,
                 initialUiScale = viewModel.uiScale,
                 initialAppLanguage = viewModel.appLanguage,
-                onSave = { autoApprove, timeoutSec, language, memory, autoMemory, photoMode, fileMode, pickers, uiScale, appLang ->
+                initialTokenEconomyEnabled = viewModel.tokenEconomyEnabled,
+                initialConciseAnswers = viewModel.conciseAnswers,
+                initialTokenLimitsEnabled = viewModel.tokenLimitsEnabled,
+                initialTokenLimit5h = viewModel.tokenLimit5h,
+                initialTokenLimitDaily = viewModel.tokenLimitDaily,
+                initialTokenLimitMonthly = viewModel.tokenLimitMonthly,
+                initialToolResultDelayMs = viewModel.toolResultDelayMs,
+                tokenStats = viewModel.tokenStats,
+                onClearTokenStats = viewModel::clearTokenStats,
+                onSave = { autoApprove, timeoutSec, language, memory, autoMemory, photoMode, fileMode, pickers, uiScale, appLang, economyEnabled, concise, limitsEnabled, limit5h, limitDaily, limitMonthly, toolDelayMs ->
                     viewModel.saveSettings(
                         autoApprove = autoApprove,
                         timeoutSec = timeoutSec,
@@ -736,7 +752,14 @@ fun ChatScreen(
                         fileMode = fileMode,
                         pickers = pickers,
                         uiScale = uiScale,
-                        appLanguage = appLang
+                        appLanguage = appLang,
+                        economyEnabled = economyEnabled,
+                        concise = concise,
+                        limitsEnabled = limitsEnabled,
+                        limit5h = limit5h,
+                        limitDaily = limitDaily,
+                        limitMonthly = limitMonthly,
+                        toolDelayMs = toolDelayMs
                     )
                     showSettingsDialog = false
                 },

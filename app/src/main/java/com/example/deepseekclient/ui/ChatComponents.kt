@@ -6,7 +6,13 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
@@ -17,9 +23,13 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,7 +92,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -91,12 +103,20 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -106,17 +126,31 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import com.example.deepseekclient.data.ChatMessageSearchMatch
 import com.example.deepseekclient.data.ChatSession
 import com.example.deepseekclient.data.MemoryFact
 import com.example.deepseekclient.data.MemoryFactPolicy
+import com.example.deepseekclient.data.ReasoningLevels
+import com.example.deepseekclient.data.TokenDayStats
+import com.example.deepseekclient.data.TokenEconomy
+import com.example.deepseekclient.data.TokenStatsSnapshot
 import com.example.deepseekclient.data.Workspace
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 data class StarterPromptItem(val label: String, val prompt: String)
 
@@ -988,6 +1022,8 @@ fun DeepUpgradeComposer(
     onOpenAttachSheet: () -> Unit,
     thinkingEnabled: Boolean,
     onToggleThinking: () -> Unit,
+    reasoningLevel: Int = ReasoningLevels.DEFAULT_LEVEL,
+    onReasoningLevelChange: (Int) -> Unit = {},
     searchEnabled: Boolean,
     onToggleSearch: () -> Unit,
     agentEnabled: Boolean,
@@ -1001,6 +1037,7 @@ fun DeepUpgradeComposer(
     val du = MaterialTheme.deepUpgrade
     var focused by remember { mutableStateOf(false) }
     var placeholderIdx by remember { mutableIntStateOf(0) }
+    var showReasoningSlider by remember { mutableStateOf(false) }
 
     val placeholders = rotatingComposerPrompts()
     LaunchedEffect(prompt.isEmpty(), placeholders.size) {
@@ -1132,7 +1169,19 @@ fun DeepUpgradeComposer(
                             label = tr("Анализ", "Think"),
                             icon = AppIcons.Think,
                             active = thinkingEnabled,
-                            onClick = onToggleThinking
+                            onClick = onToggleThinking,
+                            onLongClick = { showReasoningSlider = true },
+                            badge = if (reasoningLevel != ReasoningLevels.DEFAULT_LEVEL) {
+                                "${ReasoningLevels.clamp(reasoningLevel) * 25}%"
+                            } else {
+                                null
+                            },
+                            indicator = reasoningLevel != ReasoningLevels.DEFAULT_LEVEL,
+                            accentProgress = if (reasoningLevel == ReasoningLevels.DEFAULT_LEVEL) {
+                                0f
+                            } else {
+                                ReasoningLevels.progress(reasoningLevel)
+                            }
                         )
                         ComposerModePill(
                             label = tr("Поиск", "Search"),
@@ -1197,6 +1246,21 @@ fun DeepUpgradeComposer(
                         }
                     }
                 }
+            }
+        }
+
+        if (showReasoningSlider) {
+            Popup(
+                popupPositionProvider = ReasoningPopupPositionProvider,
+                onDismissRequest = { showReasoningSlider = false },
+                properties = PopupProperties(focusable = true)
+            ) {
+                ReasoningSliderPanel(
+                    level = reasoningLevel,
+                    onLevelChange = { level ->
+                        onReasoningLevelChange(level)
+                    }
+                )
             }
         }
     }
@@ -1453,45 +1517,333 @@ fun TextAttachmentModal(
     }
 }
 
+private object ReasoningPopupPositionProvider : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize
+    ): IntOffset {
+        val x = (anchorBounds.left + anchorBounds.width / 2 - popupContentSize.width / 2)
+            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+        val y = (anchorBounds.top - popupContentSize.height - 22)
+            .coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
+        return IntOffset(x, y)
+    }
+}
+
+@Composable
+private fun ReasoningSliderPanel(
+    level: Int,
+    onLevelChange: (Int) -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    val clampedLevel = ReasoningLevels.clamp(level)
+    val animatedLevel by animateFloatAsState(
+        targetValue = clampedLevel.toFloat(),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 560f),
+        label = "reasoningSliderLevel"
+    )
+    val progress = (animatedLevel / ReasoningLevels.MAX_LEVEL.toFloat()).coerceIn(0f, 1f)
+
+    val startColor = lerp(Color(0xFF3A3548), Color(0xFF4C1D95), progress)
+    val midColor = lerp(Color(0xFF55506B), Color(0xFF7C3AED), progress)
+    val endColor = lerp(Color(0xFF7A7392), Color(0xFFC084FC), progress)
+
+    val infinite = rememberInfiniteTransition(label = "reasoningParticles")
+    val phase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "reasoningPhase"
+    )
+
+    var appeared by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { appeared = true }
+    val enterScale by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0.94f,
+        animationSpec = tween(200, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)),
+        label = "reasoningEnterScale"
+    )
+    val enterAlpha by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0f,
+        animationSpec = tween(160),
+        label = "reasoningEnterAlpha"
+    )
+
+    val haptic = LocalHapticFeedback.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val thumbPadPx = with(density) { 12.5.dp.toPx() }
+    var trackWidthPx by remember { mutableIntStateOf(1) }
+
+    val currentLevel by rememberUpdatedState(clampedLevel)
+    val currentOnLevelChange by rememberUpdatedState(onLevelChange)
+
+    fun updateFromX(x: Float) {
+        val usable = (trackWidthPx - thumbPadPx * 2f).coerceAtLeast(1f)
+        val fraction = ((x - thumbPadPx) / usable).coerceIn(0f, 1f)
+        val next = (fraction * ReasoningLevels.MAX_LEVEL).roundToInt()
+            .coerceIn(ReasoningLevels.MIN_LEVEL, ReasoningLevels.MAX_LEVEL)
+        if (next != currentLevel) {
+            currentOnLevelChange(next)
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .width(308.dp)
+            .graphicsLayer {
+                scaleX = enterScale
+                scaleY = enterScale
+                alpha = enterAlpha
+            },
+        shape = RoundedCornerShape(10.dp),
+        color = du.bgSurface,
+        border = BorderStroke(1.dp, du.borderDefault),
+        shadowElevation = 14.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = tr("Глубина анализа", "Reasoning Effort"),
+                    color = du.textPrimary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                Text(
+                    text = tr(
+                        ReasoningLevels.labelRu(clampedLevel),
+                        ReasoningLevels.labelEn(clampedLevel)
+                    ),
+                    color = du.textPrimary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(31.dp)
+                    .onSizeChanged { trackWidthPx = it.width }
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset -> updateFromX(offset.x) }
+                    }
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset -> updateFromX(offset.x) },
+                            onHorizontalDrag = { change, _ -> updateFromX(change.position.x) }
+                        )
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val trackStart = 0f
+                    val trackEnd = w
+                    val trackWidth = trackEnd - trackStart
+                    val trackH = 22.dp.toPx()
+                    val trackTop = (h - trackH) / 2f
+                    val cy = h / 2f
+                    val trackCorner = CornerRadius(trackH / 2f, trackH / 2f)
+                    val thumbRadius = 12.5.dp.toPx()
+                    val thumbMin = trackStart + thumbRadius + 1.dp.toPx()
+                    val thumbMax = (trackEnd - thumbRadius - 1.dp.toPx()).coerceAtLeast(thumbMin)
+                    val thumbX = thumbMin + (thumbMax - thumbMin) * progress
+                    val fillWidth = (thumbX + thumbRadius - trackStart).coerceIn(trackH, trackWidth)
+
+                    // Unfilled pill track.
+                    drawRoundRect(
+                        color = du.bgCode,
+                        topLeft = Offset(trackStart, trackTop),
+                        size = Size(trackWidth, trackH),
+                        cornerRadius = trackCorner
+                    )
+
+                    // Filled gradient pill.
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0f to startColor,
+                                0.5f to midColor,
+                                1f to endColor
+                            ),
+                            startX = trackStart,
+                            endX = trackEnd
+                        ),
+                        topLeft = Offset(trackStart, trackTop),
+                        size = Size(fillWidth, trackH),
+                        cornerRadius = trackCorner
+                    )
+
+                    // Five snap divisions inside the track.
+                    for (i in ReasoningLevels.MIN_LEVEL..ReasoningLevels.MAX_LEVEL) {
+                        val divX = trackStart + trackWidth *
+                            (i.toFloat() / ReasoningLevels.MAX_LEVEL.toFloat())
+                        val divisionAlpha = if (i == clampedLevel) 0.42f else 0.2f
+                        drawLine(
+                            color = Color.White.copy(alpha = divisionAlpha),
+                            start = Offset(divX, cy - 3.5.dp.toPx()),
+                            end = Offset(divX, cy + 3.5.dp.toPx()),
+                            strokeWidth = 1.1.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+
+                    // Small particles flow leftwards inside the filled part.
+                    // Higher reasoning level = faster flow and more dots; only some have a soft glow.
+                    val particleStart = trackStart + trackH * 0.58f
+                    val particleEnd = (thumbX - thumbRadius * 0.85f).coerceAtLeast(particleStart)
+                    if (particleEnd - particleStart > 2.dp.toPx()) {
+                        val particleCount = (3f + progress * 20f).roundToInt()
+                        val lane = (trackH * 0.5f - 5.5.dp.toPx()).coerceAtLeast(1f)
+                        val travel = particleEnd - particleStart
+                        repeat(particleCount) { i ->
+                            val f1 = ((i * 37 + 11) % 101) / 101f
+                            val f2 = ((i * 53 + 17) % 97) / 97f
+                            val f3 = ((i * 29 + 7) % 89) / 89f
+                            // Each dot keeps its own speed; the whole flow accelerates with the level.
+                            val cyclesPerPhase = 0.45f + progress * 1.9f + f3 * 0.35f
+                            val flow = (f1 + phase * cyclesPerPhase) % 1f
+                            val x = particleEnd - flow * travel
+                            val y = cy + (f2 * 2f - 1f) * lane
+                            val twinkle = 0.45f + 0.55f * (
+                                (sin(phase * (2f * PI.toFloat()) * (1.2f + f3) + i * 2.4f) + 1f) * 0.5f
+                                )
+                            val alpha = ((0.32f + 0.62f * progress) * twinkle).coerceIn(0f, 1f)
+                            val radius = (0.52f + f3 * 0.55f + progress * 0.14f).dp.toPx()
+                            if (i % 4 == 0 && progress > 0.2f) {
+                                drawCircle(
+                                    color = Color.White.copy(alpha = alpha * 0.16f),
+                                    radius = radius * 2.4f,
+                                    center = Offset(x, y)
+                                )
+                            }
+                            drawCircle(
+                                color = Color.White.copy(alpha = alpha),
+                                radius = radius,
+                                center = Offset(x, y)
+                            )
+                        }
+                    }
+
+                    // Large white thumb without any halo/glow.
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.24f),
+                        radius = thumbRadius + 0.6.dp.toPx(),
+                        center = Offset(thumbX, cy + 1.dp.toPx())
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = thumbRadius,
+                        center = Offset(thumbX, cy)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ComposerModePill(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     active: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    badge: String? = null,
+    indicator: Boolean = false,
+    accentProgress: Float = 0f
 ) {
     val du = MaterialTheme.deepUpgrade
+    val purpleAccent = Color(0xFFB15CFF)
+    val purpleSoft = Color(0xFF8B5CF6)
+    val accentColor = if (accentProgress > 0f) {
+        lerp(du.accentText, purpleAccent, accentProgress)
+    } else {
+        du.accentText
+    }
+    val activeSurface = if (accentProgress > 0f) {
+        lerp(du.accentSoft, purpleSoft.copy(alpha = 0.28f), accentProgress)
+    } else {
+        du.accentSoft
+    }
+    val activeBorder = if (accentProgress > 0f) {
+        lerp(du.borderDefault, purpleAccent.copy(alpha = 0.72f), accentProgress)
+    } else {
+        du.borderDefault
+    }
     Surface(
         shape = RoundedCornerShape(ThemeTokens.RadiusPill),
-        color = if (active) du.accentSoft else du.bgSurface,
-        border = BorderStroke(1.dp, if (active) du.borderDefault else du.borderSubtle),
+        color = if (active) activeSurface else du.bgSurface,
+        border = BorderStroke(1.dp, if (active) activeBorder else du.borderSubtle),
         modifier = Modifier
             .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = if (active) 10.dp else 8.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (active) du.accentText else du.textMuted,
-                modifier = Modifier.size(15.dp)
-            )
+            Box {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (active) accentColor else du.textMuted,
+                    modifier = Modifier.size(15.dp)
+                )
+                if (indicator && !active) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 3.dp, y = (-2).dp)
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(purpleAccent)
+                    )
+                }
+            }
             AnimatedVisibility(
                 visible = active,
                 enter = fadeIn(tween(160)) + expandHorizontally(tween(180)),
                 exit = fadeOut(tween(120)) + shrinkHorizontally(tween(160))
             ) {
-                Text(
-                    text = label,
-                    color = du.accentText,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(start = 5.dp)
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = label,
+                        color = accentColor,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(start = 5.dp)
+                    )
+                    if (badge != null) {
+                        Text(
+                            text = badge,
+                            color = accentColor.copy(alpha = 0.78f),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1787,6 +2139,15 @@ fun DeepUpgradeSettingsScreen(
     initialCustomPickers: List<CustomPickerConfig>,
     initialUiScale: Float,
     initialAppLanguage: AppLanguage = AppLanguage.SYSTEM,
+    initialTokenEconomyEnabled: Boolean = true,
+    initialConciseAnswers: Boolean = false,
+    initialTokenLimitsEnabled: Boolean = false,
+    initialTokenLimit5h: Long = TokenEconomy.DEFAULT_TOKEN_LIMIT_5H,
+    initialTokenLimitDaily: Long = TokenEconomy.DEFAULT_TOKEN_LIMIT_DAILY,
+    initialTokenLimitMonthly: Long = TokenEconomy.DEFAULT_TOKEN_LIMIT_MONTHLY,
+    initialToolResultDelayMs: Int = TokenEconomy.DEFAULT_TOOL_RESULT_DELAY_MS,
+    tokenStats: TokenStatsSnapshot = TokenStatsSnapshot(),
+    onClearTokenStats: () -> Unit = {},
     onSave: (
         autoApprove: Boolean,
         timeoutSec: Int,
@@ -1797,7 +2158,14 @@ fun DeepUpgradeSettingsScreen(
         fileMode: String,
         pickers: List<CustomPickerConfig>,
         uiScale: Float,
-        appLanguage: AppLanguage
+        appLanguage: AppLanguage,
+        economyEnabled: Boolean,
+        concise: Boolean,
+        limitsEnabled: Boolean,
+        limit5h: Long,
+        limitDaily: Long,
+        limitMonthly: Long,
+        toolDelayMs: Int
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1807,6 +2175,21 @@ fun DeepUpgradeSettingsScreen(
     var timeoutDraft by remember(initialTimeoutSec) { mutableStateOf(initialTimeoutSec.toString()) }
     var uiScaleDraft by remember(initialUiScale) { mutableFloatStateOf(initialUiScale.coerceIn(0.80f, 1.25f)) }
     var appLanguageDraft by remember(initialAppLanguage) { mutableStateOf(initialAppLanguage) }
+    var economyDraft by remember(initialTokenEconomyEnabled) { mutableStateOf(initialTokenEconomyEnabled) }
+    var conciseDraft by remember(initialConciseAnswers) { mutableStateOf(initialConciseAnswers) }
+    var limitsEnabledDraft by remember(initialTokenLimitsEnabled) { mutableStateOf(initialTokenLimitsEnabled) }
+    var limit5hDraft by remember(initialTokenLimit5h) {
+        mutableStateOf((initialTokenLimit5h / 1000L).coerceAtLeast(1L).toString())
+    }
+    var limitDailyDraft by remember(initialTokenLimitDaily) {
+        mutableStateOf((initialTokenLimitDaily / 1000L).coerceAtLeast(1L).toString())
+    }
+    var limitMonthlyDraft by remember(initialTokenLimitMonthly) {
+        mutableStateOf((initialTokenLimitMonthly / 1000L).coerceAtLeast(1L).toString())
+    }
+    var toolDelayDraft by remember(initialToolResultDelayMs) {
+        mutableIntStateOf(initialToolResultDelayMs)
+    }
 
     val presetLanguages = remember { listOf("", "Русский", "English") }
     var customLangMode by remember(initialLanguage) {
@@ -1867,7 +2250,14 @@ fun DeepUpgradeSettingsScreen(
                         fileModeDraft,
                         customPickersDraft,
                         uiScaleDraft,
-                        appLanguageDraft
+                        appLanguageDraft,
+                        economyDraft,
+                        conciseDraft,
+                        limitsEnabledDraft,
+                        parseLimitDraft(limit5hDraft, initialTokenLimit5h),
+                        parseLimitDraft(limitDailyDraft, initialTokenLimitDaily),
+                        parseLimitDraft(limitMonthlyDraft, initialTokenLimitMonthly),
+                        toolDelayDraft
                     )
                 }
             }
@@ -1885,6 +2275,7 @@ fun DeepUpgradeSettingsScreen(
                 SettingsTabPill(tr("Основное", "General"), selected = activeTab == 0, modifier = Modifier.weight(1f)) { activeTab = 0 }
                 SettingsTabPill(tr("Память", "Memory"), selected = activeTab == 1, modifier = Modifier.weight(1f)) { activeTab = 1 }
                 SettingsTabPill(tr("Выбор", "Pickers"), selected = activeTab == 2, modifier = Modifier.weight(1f)) { activeTab = 2 }
+                SettingsTabPill(tr("Статистика", "Usage"), selected = activeTab == 3, modifier = Modifier.weight(1f)) { activeTab = 3 }
             }
 
             HorizontalDivider(color = du.borderSubtle)
@@ -2162,6 +2553,131 @@ fun DeepUpgradeSettingsScreen(
                             }
                         }
                     }
+
+                    HorizontalDivider(color = du.borderSubtle)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr("Экономия токенов", "Token economy"),
+                                    color = du.textPrimary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = tr(
+                                        "Сжимает вывод инструментов и убирает повторные вызовы и одинаковые ответы.",
+                                        "Compacts tool output and removes duplicate calls and identical outputs."
+                                    ),
+                                    color = du.textMuted,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            Switch(
+                                checked = economyDraft,
+                                onCheckedChange = { economyDraft = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = du.bgPage,
+                                    checkedTrackColor = du.textPrimary,
+                                    uncheckedThumbColor = du.textMuted,
+                                    uncheckedTrackColor = du.bgCode,
+                                    uncheckedBorderColor = du.borderDefault
+                                )
+                            )
+                        }
+
+                        SettingsSwitchRow(
+                            title = tr("Краткие ответы", "Concise answers"),
+                            subtitle = tr(
+                                "Просит модель отвечать короче и без вступлений. Правило добавляется один раз за чат.",
+                                "Asks the model to answer briefly without filler. The rule is added once per chat."
+                            ),
+                            checked = conciseDraft,
+                            onCheckedChange = { conciseDraft = it }
+                        )
+
+                        HorizontalDivider(color = du.borderSubtle)
+
+                        SettingsSwitchRow(
+                            title = tr("Лимиты токенов", "Token limits"),
+                            subtitle = tr(
+                                "Останавливает новые запросы при превышении лимита за 5 часов, день или месяц. По умолчанию выключено.",
+                                "Blocks new requests when the 5-hour, daily, or monthly limit is reached. Off by default."
+                            ),
+                            checked = limitsEnabledDraft,
+                            onCheckedChange = { limitsEnabledDraft = it }
+                        )
+
+                        if (limitsEnabledDraft) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SettingsLimitField(
+                                    label = tr("5 часов", "5 hours"),
+                                    value = limit5hDraft,
+                                    onValueChange = { limit5hDraft = it },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                SettingsLimitField(
+                                    label = tr("День", "Daily"),
+                                    value = limitDailyDraft,
+                                    onValueChange = { limitDailyDraft = it },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                SettingsLimitField(
+                                    label = tr("Месяц", "Monthly"),
+                                    value = limitMonthlyDraft,
+                                    onValueChange = { limitMonthlyDraft = it },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Text(
+                                text = tr(
+                                    "Значения в тысячах токенов. Учитываются все запросы: обычные, агент и голос.",
+                                    "Values are in thousands of tokens. Counts all requests: plain, agent, and voice."
+                                ),
+                                color = du.textDim,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+
+                        HorizontalDivider(color = du.borderSubtle)
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = tr("Задержка между результатами инструментов", "Tool result send delay"),
+                                color = du.textPrimary,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = tr(
+                                    "Пауза перед отправкой вывода инструментов модели. Снижает риск антибот-проверок.",
+                                    "Pause before sending tool output back to the model. Reduces anti-bot check risk."
+                                ),
+                                color = du.textMuted,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(0, 500, 1000, 2000, 3000, 5000).forEach { ms ->
+                                    SettingsChoiceChip(
+                                        label = delayLabel(ms),
+                                        selected = toolDelayDraft == ms,
+                                        onClick = { toolDelayDraft = ms }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 } else if (tab == 1) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2312,21 +2828,31 @@ fun DeepUpgradeSettingsScreen(
                             }
                             BasicTextField(
                                 value = memoryDraft,
-                                onValueChange = { memoryDraft = it },
+                                onValueChange = { memoryDraft = it.take(TokenEconomy.MAX_USER_MEMORY_CHARS) },
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
                                 cursorBrush = SolidColor(du.textPrimary),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 136.dp)
                             )
                         }
                     }
-                    if (memoryDraft.isNotEmpty()) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${memoryDraft.length}/${TokenEconomy.MAX_USER_MEMORY_CHARS}",
+                            color = du.textDim,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (memoryDraft.isNotEmpty()) {
                             ModalGhostButton(tr("Очистить правила", "Clear rules"), color = du.accentDanger) {
                                 memoryDraft = ""
                             }
                         }
                     }
-                } else {
+                } else if (tab == 2) {
                     PickerKindSection(
                         title = tr("Выбиральщик фото", "Photo picker"),
                         kind = PickerTargetKind.PHOTO,
@@ -2351,6 +2877,15 @@ fun DeepUpgradeSettingsScreen(
                             if (fileModeDraft == id) fileModeDraft = PickerModeIds.SYSTEM
                         },
                         onAddClick = { addPickerForKind = PickerTargetKind.FILE }
+                    )
+                } else {
+                    TokenStatsTab(
+                        stats = tokenStats,
+                        limitsEnabled = limitsEnabledDraft,
+                        limit5hTokens = parseLimitDraft(limit5hDraft, initialTokenLimit5h),
+                        limitDailyTokens = parseLimitDraft(limitDailyDraft, initialTokenLimitDaily),
+                        limitMonthlyTokens = parseLimitDraft(limitMonthlyDraft, initialTokenLimitMonthly),
+                        onClearStats = onClearTokenStats
                     )
                 }
             }
@@ -2631,6 +3166,742 @@ private fun AddCustomPickerModal(
     }
 }
 
+private fun parseLimitDraft(draft: String, fallbackTokens: Long): Long {
+    val fallbackK = (fallbackTokens / 1000L).coerceAtLeast(1L)
+    val valueK = draft.trim().toLongOrNull()?.coerceAtLeast(1L) ?: fallbackK
+    return (valueK * 1000L).coerceIn(TokenEconomy.MIN_TOKEN_LIMIT, TokenEconomy.MAX_TOKEN_LIMIT)
+}
+
+@Composable
+private fun delayLabel(ms: Int): String = when (ms) {
+    0 -> tr("0 с", "0 s")
+    500 -> tr("0.5 с", "0.5 s")
+    1000 -> tr("1 с", "1 s")
+    2000 -> tr("2 с", "2 s")
+    3000 -> tr("3 с", "3 s")
+    else -> tr("${ms / 1000} с", "${ms / 1000} s")
+}
+
+@Composable
+private fun SettingsLimitField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val du = MaterialTheme.deepUpgrade
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = label,
+            color = du.textMuted,
+            style = MaterialTheme.typography.labelSmall
+        )
+        Surface(
+            shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+            color = du.bgCode,
+            border = BorderStroke(1.dp, du.borderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                BasicTextField(
+                    value = value,
+                    onValueChange = { raw -> onValueChange(raw.filter { it.isDigit() }.take(9)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                        color = du.textPrimary,
+                        fontFamily = FontFamily.Monospace
+                    ),
+                    cursorBrush = SolidColor(du.textPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        Text(
+            text = tr("тыс. токенов", "k tokens"),
+            color = du.textDim,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = du.textPrimary,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = subtitle,
+                color = du.textMuted,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = du.bgPage,
+                checkedTrackColor = du.textPrimary,
+                uncheckedThumbColor = du.textMuted,
+                uncheckedTrackColor = du.bgCode,
+                uncheckedBorderColor = du.borderDefault
+            )
+        )
+    }
+}
+
+@Composable
+private fun TokenStatsTab(
+    stats: TokenStatsSnapshot,
+    limitsEnabled: Boolean,
+    limit5hTokens: Long,
+    limitDailyTokens: Long,
+    limitMonthlyTokens: Long,
+    onClearStats: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    val easeOut = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+    val total = stats.totalTokens
+    val totalForShare = total.coerceAtLeast(1L)
+    val inputShare = (stats.totalInputTokens.toFloat() / totalForShare).coerceIn(0f, 1f)
+    val outputShare = (stats.totalOutputTokens.toFloat() / totalForShare).coerceIn(0f, 1f)
+
+    // Hero card with lifetime totals.
+    Surface(
+        shape = RoundedCornerShape(ThemeTokens.RadiusXl),
+        color = du.bgSurface,
+        border = BorderStroke(1.dp, du.borderSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .background(Brush.linearGradient(listOf(du.bgSurfaceSub, du.bgSurface)))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = tr("Всего токенов", "Total tokens"),
+                    color = du.textMuted,
+                    style = MaterialTheme.typography.labelMedium
+                )
+                if (stats.savedTokens > 0L) {
+                    Surface(
+                        shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+                        color = du.accentOk.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, du.accentOk.copy(alpha = 0.35f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(du.accentOk)
+                            )
+                            Text(
+                                text = tr(
+                                    "−${formatCompactTokens(stats.savedTokens)} сэкономлено",
+                                    "−${formatCompactTokens(stats.savedTokens)} saved"
+                                ),
+                                color = du.accentOk,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = formatTokenCount(total),
+                color = du.textPrimary,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 30.sp,
+                    lineHeight = 34.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            )
+            Text(
+                text = tr(
+                    "${formatCompactTokens(stats.totalInputTokens)} вход · ${formatCompactTokens(stats.totalOutputTokens)} выход",
+                    "${formatCompactTokens(stats.totalInputTokens)} input · ${formatCompactTokens(stats.totalOutputTokens)} output"
+                ),
+                color = du.textMuted,
+                style = MaterialTheme.typography.bodySmall
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                    .background(du.bgCode)
+            ) {
+                if (stats.totalInputTokens > 0L) {
+                    Box(
+                        modifier = Modifier
+                            .weight(inputShare.coerceAtLeast(0.02f))
+                            .fillMaxHeight()
+                            .background(du.textMuted)
+                    )
+                }
+                if (stats.totalOutputTokens > 0L) {
+                    Box(
+                        modifier = Modifier
+                            .weight(outputShare.coerceAtLeast(0.02f))
+                            .fillMaxHeight()
+                            .background(du.accentOk)
+                    )
+                }
+            }
+        }
+    }
+
+    // Three compact summary tiles.
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        TokenStatTile(
+            modifier = Modifier.weight(1f),
+            label = tr("Сегодня", "Today"),
+            value = formatCompactTokens(stats.todayTokens),
+            accent = du.accentOk
+        )
+        TokenStatTile(
+            modifier = Modifier.weight(1f),
+            label = tr("Запросов", "Requests"),
+            value = stats.totalRequests.toString(),
+            accent = du.textPrimary
+        )
+        TokenStatTile(
+            modifier = Modifier.weight(1f),
+            label = tr("Средний", "Avg / req"),
+            value = formatCompactTokens(stats.avgTokensPerRequest),
+            accent = du.textPrimary
+        )
+    }
+
+    // Tool usage tiles: estimated tokens sent back from tools and call count.
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        TokenStatTile(
+            modifier = Modifier.weight(1f),
+            label = tr("Токены вывода инструментов", "Tool output tokens"),
+            value = "≈ ${formatCompactTokens(stats.totalToolOutputTokens)}",
+            accent = du.accentWarn
+        )
+        TokenStatTile(
+            modifier = Modifier.weight(1f),
+            label = tr("Вызовов инструментов", "Tool calls"),
+            value = stats.totalToolCalls.toString(),
+            accent = du.textPrimary
+        )
+    }
+
+    if (limitsEnabled) {
+        Surface(
+            shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+            color = du.bgSurface,
+            border = BorderStroke(1.dp, du.borderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = tr("Лимиты токенов", "Token limits"),
+                        color = du.textPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = tr("включены", "enabled"),
+                        color = du.accentOk,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                TokenLimitRow(
+                    label = tr("За 5 часов", "Last 5 hours"),
+                    usedTokens = stats.last5hTokens,
+                    limitTokens = limit5hTokens
+                )
+                TokenLimitRow(
+                    label = tr("За сегодня", "Today"),
+                    usedTokens = stats.todayTokens,
+                    limitTokens = limitDailyTokens
+                )
+                TokenLimitRow(
+                    label = tr("За месяц", "This month"),
+                    usedTokens = stats.monthTokens,
+                    limitTokens = limitMonthlyTokens
+                )
+            }
+        }
+    }
+
+    // 7-day activity chart.
+    Surface(
+        shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+        color = du.bgSurface,
+        border = BorderStroke(1.dp, du.borderSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = tr("Активность за 7 дней", "7-day activity"),
+                        color = du.textPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = tr("Токены по дням", "Tokens per day"),
+                        color = du.textDim,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                Text(
+                    text = formatCompactTokens(stats.weekTokens),
+                    color = du.textBody,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            val maxDay = stats.days.maxOfOrNull { it.totalTokens }?.coerceAtLeast(1L) ?: 1L
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(126.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                stats.days.forEach { day ->
+                    val isToday = day.dayKey == stats.todayKey
+                    val target = if (day.totalTokens > 0L) {
+                        (day.totalTokens.toFloat() / maxDay).coerceIn(0.04f, 1f)
+                    } else {
+                        0f
+                    }
+                    val animated by animateFloatAsState(
+                        targetValue = target,
+                        animationSpec = tween(650, easing = easeOut),
+                        label = "tokenBar-${day.dayKey}"
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Bottom
+                    ) {
+                        Text(
+                            text = formatCompactShort(day.totalTokens),
+                            color = if (isToday) du.textBody else du.textDim,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val barColor = if (isToday) du.accentOk else du.accent
+                        val barBrush = if (day.totalTokens > 0L) {
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    barColor,
+                                    barColor.copy(alpha = if (isToday) 0.55f else 0.25f)
+                                )
+                            )
+                        } else {
+                            SolidColor(du.bgCode)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(
+                                    if (day.totalTokens > 0L) {
+                                        (78.dp * animated).coerceAtLeast(3.dp)
+                                    } else {
+                                        2.dp
+                                    }
+                                )
+                                .clip(
+                                    RoundedCornerShape(
+                                        topStart = 6.dp,
+                                        topEnd = 6.dp,
+                                        bottomStart = 2.dp,
+                                        bottomEnd = 2.dp
+                                    )
+                                )
+                                .background(brush = barBrush)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = weekdayShortLabel(day.dayKey),
+                            color = if (isToday) du.textPrimary else du.textDim,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (!stats.hasAnyData) {
+        Surface(
+            shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+            color = du.bgCode,
+            border = BorderStroke(1.dp, du.borderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = tr(
+                    "Статистика появится после первых ответов. Расход считается по данным сервера, а при их отсутствии — по оценке длины текста.",
+                    "Statistics will appear after your first replies. Usage comes from server data, with a text-length estimate as fallback."
+                ),
+                color = du.textDim,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(12.dp)
+            )
+        }
+    }
+
+    // Detailed breakdown card.
+    Surface(
+        shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+        color = du.bgSurface,
+        border = BorderStroke(1.dp, du.borderSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = tr("Структура расхода", "Usage breakdown"),
+                color = du.textPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            TokenShareRow(
+                label = tr("Входные токены", "Input tokens"),
+                tokens = stats.totalInputTokens,
+                share = if (total > 0L) inputShare else 0f,
+                color = du.textMuted
+            )
+            TokenShareRow(
+                label = tr("Выходные токены", "Output tokens"),
+                tokens = stats.totalOutputTokens,
+                share = if (total > 0L) outputShare else 0f,
+                color = du.accentOk
+            )
+            HorizontalDivider(color = du.borderSubtle)
+            TokenBreakdownLine(
+                label = tr("Запросов к модели", "Model requests"),
+                value = stats.totalRequests.toString()
+            )
+            TokenBreakdownLine(
+                label = tr("Из них с агентом", "With agent"),
+                value = stats.agentRequests.toString()
+            )
+            TokenBreakdownLine(
+                label = tr("Обычные ответы", "Plain replies"),
+                value = (stats.totalRequests - stats.agentRequests).coerceAtLeast(0).toString()
+            )
+            HorizontalDivider(color = du.borderSubtle)
+            TokenBreakdownLine(
+                label = tr("Агент: вход / выход", "Agent: input / output"),
+                value = "${formatCompactTokens(stats.totalAgentInputTokens)} / ${formatCompactTokens(stats.totalAgentOutputTokens)}"
+            )
+            TokenBreakdownLine(
+                label = tr("Вывод инструментов (оценка)", "Tool output (estimate)"),
+                value = "≈ ${formatCompactTokens(stats.totalToolOutputTokens)}",
+                valueColor = du.accentWarn
+            )
+            TokenBreakdownLine(
+                label = tr("Вызовов инструментов", "Tool calls"),
+                value = stats.totalToolCalls.toString()
+            )
+            if (stats.savedTokens > 0L) {
+                HorizontalDivider(color = du.borderSubtle)
+                TokenBreakdownLine(
+                    label = tr("Сэкономлено (оценка)", "Saved (estimate)"),
+                    value = "≈ ${formatCompactTokens(stats.savedTokens)}",
+                    valueColor = du.accentOk
+                )
+            }
+        }
+    }
+
+    if (stats.hasAnyData) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            ModalGhostButton(
+                label = tr("Сбросить статистику", "Reset statistics"),
+                color = du.accentDanger,
+                onClick = onClearStats
+            )
+        }
+    }
+}
+
+@Composable
+private fun TokenLimitRow(
+    label: String,
+    usedTokens: Long,
+    limitTokens: Long
+) {
+    val du = MaterialTheme.deepUpgrade
+    val safeLimit = limitTokens.coerceAtLeast(1L)
+    val ratio = (usedTokens.toFloat() / safeLimit).coerceIn(0f, 1f)
+    val exceeded = usedTokens >= safeLimit
+    val color = when {
+        exceeded -> du.accentDanger
+        ratio >= 0.8f -> du.accentWarn
+        else -> du.accentOk
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                color = du.textBody,
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                text = if (exceeded) {
+                    tr(
+                        "${formatCompactTokens(usedTokens)} / ${formatCompactTokens(limitTokens)} · лимит",
+                        "${formatCompactTokens(usedTokens)} / ${formatCompactTokens(limitTokens)} · reached"
+                    )
+                } else {
+                    "${formatCompactTokens(usedTokens)} / ${formatCompactTokens(limitTokens)}"
+                },
+                color = color,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(5.dp)
+                .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                .background(du.bgCode)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(ratio)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                    .background(color)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TokenStatTile(
+    modifier: Modifier = Modifier,
+    label: String,
+    value: String,
+    accent: Color
+) {
+    val du = MaterialTheme.deepUpgrade
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+        color = du.bgSurface,
+        border = BorderStroke(1.dp, du.borderSubtle)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = label,
+                color = du.textMuted,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                color = accent,
+                style = MaterialTheme.typography.titleSmall,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun TokenShareRow(
+    label: String,
+    tokens: Long,
+    share: Float,
+    color: Color
+) {
+    val du = MaterialTheme.deepUpgrade
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(color)
+                )
+                Text(
+                    text = label,
+                    color = du.textBody,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Text(
+                text = "${formatCompactTokens(tokens)} · ${(share * 100f).roundToInt()}%",
+                color = du.textMuted,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                .background(du.bgCode)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(share.coerceIn(0f, 1f))
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                    .background(color)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TokenBreakdownLine(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.deepUpgrade.textPrimary
+) {
+    val du = MaterialTheme.deepUpgrade
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = du.textMuted,
+            style = MaterialTheme.typography.bodySmall
+        )
+        Text(
+            text = value,
+            color = valueColor,
+            style = MaterialTheme.typography.labelMedium,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
+
+@Composable
+private fun weekdayShortLabel(dayKey: String): String {
+    val dayOfWeek = runCatching { java.time.LocalDate.parse(dayKey).dayOfWeek.value }.getOrNull() ?: return ""
+    return when (dayOfWeek) {
+        1 -> tr("Пн", "Mon")
+        2 -> tr("Вт", "Tue")
+        3 -> tr("Ср", "Wed")
+        4 -> tr("Чт", "Thu")
+        5 -> tr("Пт", "Fri")
+        6 -> tr("Сб", "Sat")
+        else -> tr("Вс", "Sun")
+    }
+}
+
+private fun formatTokenCount(tokens: Long): String {
+    val raw = tokens.coerceAtLeast(0L).toString()
+    val sb = StringBuilder()
+    for ((index, ch) in raw.withIndex()) {
+        if (index > 0 && (raw.length - index) % 3 == 0) sb.append('\u202F')
+        sb.append(ch)
+    }
+    return sb.toString()
+}
+
+private fun formatCompactShort(tokens: Long): String = when {
+    tokens <= 0L -> ""
+    tokens < 1_000L -> tokens.toString()
+    tokens < 1_000_000L -> {
+        val k = (tokens / 100f).roundToInt() / 10f
+        if (k % 1f == 0f) "${k.toInt()}K" else "${k}K"
+    }
+    else -> {
+        val m = (tokens / 100_000f).roundToInt() / 10f
+        if (m % 1f == 0f) "${m.toInt()}M" else "${m}M"
+    }
+}
+
 @Composable
 private fun SettingsTabPill(
     label: String,
@@ -2817,13 +4088,19 @@ fun WorkspaceEditorModal(
                 }
                 BasicTextField(
                     value = instructionsDraft,
-                    onValueChange = { instructionsDraft = it },
+                    onValueChange = { instructionsDraft = it.take(TokenEconomy.MAX_WORKSPACE_INSTRUCTIONS_CHARS) },
                     textStyle = MaterialTheme.typography.bodySmall.copy(color = du.textPrimary),
                     cursorBrush = SolidColor(du.textPrimary),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp)
                 )
             }
         }
+        Text(
+            text = "${instructionsDraft.length}/${TokenEconomy.MAX_WORKSPACE_INSTRUCTIONS_CHARS}",
+            color = du.textDim,
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = FontFamily.Monospace
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),

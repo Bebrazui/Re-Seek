@@ -95,6 +95,26 @@ class ChatHistoryMapperTest {
     }
 
     @Test
+    fun stripsReasoningLevelDirectiveFromUserTurn() {
+        val raw = listOf(
+            ChatHistoryMessage(
+                messageId = 14,
+                parentId = null,
+                role = "USER",
+                content = "[УРОВЕНЬ РАССУЖДЕНИЯ: МАКСИМАЛЬНЫЙ]\n" +
+                    "Думай максимально глубоко.\n\n[Запрос пользователя]\nСделай калькулятор",
+                thinking = "",
+                searchSummary = "",
+                status = "FINISHED",
+                feedback = null
+            )
+        )
+        val mapped = ChatHistoryMapper.toUiMessages(raw)
+        assertEquals(1, mapped.size)
+        assertEquals("Сделай калькулятор", mapped[0].text)
+    }
+
+    @Test
     fun stripsConnectorsOnlyDirectiveFromUserTurn() {
         val raw = listOf(
             ChatHistoryMessage(

@@ -111,7 +111,7 @@ class ChatRepository(
         onEvent(DeepSeekChatEventDecoder.decode(event))
     }
 
-    /** Applies Delta frames and emits the accumulated response snapshot with each event. */
+    /** Applies Delta frames and emits a throttled accumulated snapshot so long streams stay smooth. */
     suspend fun sendReduced(
         session: ChatSession,
         prompt: String,
@@ -121,10 +121,18 @@ class ChatRepository(
         audioId: String? = null,
         reducer: DeepSeekDeltaReducer = DeepSeekDeltaReducer(),
         onEvent: (DeepSeekChatEvent, DeepSeekChatSnapshot) -> Unit
-    ) = send(session, prompt, refFileIds, thinkingEnabled, searchEnabled, audioId) { frame ->
-        val event = DeepSeekChatEventDecoder.decode(frame)
-        if (event is DeepSeekChatEvent.Delta) reducer.apply(event)
-        onEvent(event, reducer.snapshot())
+    ) {
+        collectReducedStream(reducer, onEvent) { rawCallback ->
+            send(
+                session = session,
+                prompt = prompt,
+                refFileIds = refFileIds,
+                thinkingEnabled = thinkingEnabled,
+                searchEnabled = searchEnabled,
+                audioId = audioId,
+                onEvent = rawCallback
+            )
+        }
     }
 
     suspend fun currentUser(): Response = transport.execute(protocol.buildCurrentUserRequest())
@@ -222,10 +230,45 @@ class ChatRepository(
         onEvent: (DeepSeekChatEvent, DeepSeekChatSnapshot) -> Unit
     ) {
         val request = protocol.buildResumeStreamRequest(chatSessionId, messageId, interactionType)
-        streamClient.collect(request) { frame ->
-            val event = DeepSeekChatEventDecoder.decode(frame)
-            if (event is DeepSeekChatEvent.Delta) reducer.apply(event)
+        collectReducedStream(reducer, onEvent) { rawCallback ->
+            streamClient.collect(request, rawCallback)
+        }
+    }
+
+    private suspend fun collectReducedStream(
+        reducer: DeepSeekDeltaReducer,
+        onEvent: (DeepSeekChatEvent, DeepSeekChatSnapshot) -> Unit,
+        collect: suspend (onRawEvent: (SseEvent) -> Unit) -> Unit
+    ) {
+        var lastDeltaEmitNs = 0L
+        var pendingDelta: DeepSeekChatEvent.Delta? = null
+
+        fun emit(event: DeepSeekChatEvent, nowNs: Long) {
+            pendingDelta = null
+            lastDeltaEmitNs = if (event is DeepSeekChatEvent.Delta) nowNs else 0L
             onEvent(event, reducer.snapshot())
+        }
+
+        try {
+            collect { frame ->
+                val event = DeepSeekChatEventDecoder.decode(frame)
+                if (event is DeepSeekChatEvent.Delta) {
+                    reducer.apply(event)
+                    val nowNs = System.nanoTime()
+                    if (lastDeltaEmitNs == 0L || nowNs - lastDeltaEmitNs >= REDUCED_EMIT_INTERVAL_NS) {
+                        emit(event, nowNs)
+                    } else {
+                        pendingDelta = event
+                    }
+                } else {
+                    emit(event, System.nanoTime())
+                }
+            }
+        } finally {
+            pendingDelta?.let { event ->
+                pendingDelta = null
+                onEvent(event, reducer.snapshot())
+            }
         }
     }
 
@@ -234,11 +277,14 @@ class ChatRepository(
         reducer: DeepSeekDeltaReducer,
         onEvent: (DeepSeekChatEvent, DeepSeekChatSnapshot) -> Unit
     ) {
-        streamWithProof(request) { frame ->
-            val event = DeepSeekChatEventDecoder.decode(frame)
-            if (event is DeepSeekChatEvent.Delta) reducer.apply(event)
-            onEvent(event, reducer.snapshot())
+        collectReducedStream(reducer, onEvent) { rawCallback ->
+            streamWithProof(request, rawCallback)
         }
+    }
+
+    private companion object {
+        /** ~30 UI refreshes per second: decouples fast token streams from Compose recomposition. */
+        const val REDUCED_EMIT_INTERVAL_NS = 32_000_000L
     }
 }
 

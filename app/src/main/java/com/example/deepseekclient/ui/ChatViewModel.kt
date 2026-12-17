@@ -35,7 +35,10 @@ import com.example.deepseekclient.data.LiveMicrophoneCapture
 import com.example.deepseekclient.data.LiveVadDetector
 import com.example.deepseekclient.data.MemoryFact
 import com.example.deepseekclient.data.MemoryWorkspaceSnapshot
+import com.example.deepseekclient.data.ReasoningLevels
 import com.example.deepseekclient.data.StreamingPcmAudioPlayer
+import com.example.deepseekclient.data.TokenEconomy
+import com.example.deepseekclient.data.TokenStatsSnapshot
 import com.example.deepseekclient.data.TokenUsageStats
 import com.example.deepseekclient.data.Workspace
 import com.example.deepseekclient.data.connectors.ConnectorImportSupport
@@ -97,6 +100,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private val connectorRuntime = container.connectorRuntime
     private val memoryStore = container.memoryWorkspaceStore
     private val searchIndex = container.chatSearchIndex
+    private val tokenStatsStore = container.tokenStatsStore
     private val voiceRepo = container.voiceRepo
 
     private var memorySnapshot by mutableStateOf(memoryStore.snapshot())
@@ -167,10 +171,29 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     var customPickers by mutableStateOf(container.uiPrefs.customPickers())
         private set
     var agentAutoApprove by mutableStateOf(container.uiPrefs.isAgentAutoApprove())
+    var tokenEconomyEnabled by mutableStateOf(container.uiPrefs.tokenEconomyEnabled())
+        private set
+    var conciseAnswers by mutableStateOf(container.uiPrefs.conciseAnswers())
+        private set
+    var tokenLimitsEnabled by mutableStateOf(container.uiPrefs.tokenLimitsEnabled())
+        private set
+    var tokenLimit5h by mutableStateOf(container.uiPrefs.tokenLimit5h())
+        private set
+    var tokenLimitDaily by mutableStateOf(container.uiPrefs.tokenLimitDaily())
+        private set
+    var tokenLimitMonthly by mutableStateOf(container.uiPrefs.tokenLimitMonthly())
+        private set
+    var toolResultDelayMs by mutableIntStateOf(container.uiPrefs.toolResultDelayMs())
+        private set
+    var reasoningLevel by mutableIntStateOf(container.uiPrefs.reasoningLevel())
+        private set
+    var tokenStats by mutableStateOf(tokenStatsStore.snapshot())
+        private set
     var agentDirectiveSent by mutableStateOf(false)
         private set
     private var connectorsDirectiveSent = false
     private var contextHeaderSent = false
+    private var lastSentReasoningLevel = -1
 
     var streaming by mutableStateOf(false)
         private set
@@ -561,6 +584,21 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         container.uiPrefs.setAppLanguage(lang)
     }
 
+    fun changeReasoningLevel(level: Int) {
+        val clamped = ReasoningLevels.clamp(level)
+        if (reasoningLevel == clamped) return
+        reasoningLevel = clamped
+        container.uiPrefs.setReasoningLevel(clamped)
+    }
+
+    private fun consumeReasoningDirective(): String {
+        val level = ReasoningLevels.clamp(reasoningLevel)
+        if (level == lastSentReasoningLevel) return ""
+        val hadPrevious = lastSentReasoningLevel >= 0
+        lastSentReasoningLevel = level
+        return ReasoningLevels.directive(level, includeDefault = hadPrevious)
+    }
+
     fun saveSettings(
         autoApprove: Boolean,
         timeoutSec: Int,
@@ -571,16 +609,35 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         fileMode: String,
         pickers: List<CustomPickerConfig>,
         uiScale: Float,
-        appLanguage: AppLanguage = this.appLanguage
+        appLanguage: AppLanguage = this.appLanguage,
+        economyEnabled: Boolean = this.tokenEconomyEnabled,
+        concise: Boolean = this.conciseAnswers,
+        limitsEnabled: Boolean = this.tokenLimitsEnabled,
+        limit5h: Long = this.tokenLimit5h,
+        limitDaily: Long = this.tokenLimitDaily,
+        limitMonthly: Long = this.tokenLimitMonthly,
+        toolDelayMs: Int = this.toolResultDelayMs
     ) {
         val clampedTimeout = timeoutSec.coerceIn(5, 600)
         val clampedScale = uiScale.coerceIn(0.80f, 1.25f)
         val cleanLang = language.trim()
+        val cleanMemory = TokenEconomy.clampPromptText(memory, TokenEconomy.MAX_USER_MEMORY_CHARS)
+        val clampedLimit5h = limit5h.coerceIn(TokenEconomy.MIN_TOKEN_LIMIT, TokenEconomy.MAX_TOKEN_LIMIT)
+        val clampedLimitDaily = limitDaily.coerceIn(TokenEconomy.MIN_TOKEN_LIMIT, TokenEconomy.MAX_TOKEN_LIMIT)
+        val clampedLimitMonthly = limitMonthly.coerceIn(TokenEconomy.MIN_TOKEN_LIMIT, TokenEconomy.MAX_TOKEN_LIMIT)
+        val clampedToolDelay = toolDelayMs.coerceIn(0, TokenEconomy.MAX_TOOL_RESULT_DELAY_MS)
+        tokenEconomyEnabled = economyEnabled
+        conciseAnswers = concise
+        tokenLimitsEnabled = limitsEnabled
+        tokenLimit5h = clampedLimit5h
+        tokenLimitDaily = clampedLimitDaily
+        tokenLimitMonthly = clampedLimitMonthly
+        toolResultDelayMs = clampedToolDelay
         autoApproveCommands = autoApprove
         agentAutoApprove = autoApprove
         commandTimeoutSec = clampedTimeout
         responseLanguage = cleanLang
-        userMemory = memory
+        userMemory = cleanMemory
         photoPickerMode = photoMode
         filePickerMode = fileMode
         customPickers = pickers
@@ -590,18 +647,34 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         container.uiPrefs.setAgentAutoApprove(autoApprove)
         container.uiPrefs.setAgentTimeoutSec(clampedTimeout)
         container.uiPrefs.setResponseLanguage(cleanLang)
-        container.uiPrefs.setUserMemory(memory)
+        container.uiPrefs.setUserMemory(cleanMemory)
         container.uiPrefs.setPhotoPickerMode(photoMode)
         container.uiPrefs.setFilePickerMode(fileMode)
         container.uiPrefs.setCustomPickers(pickers)
         container.uiPrefs.setUiScale(clampedScale)
         container.uiPrefs.setAppLanguage(appLanguage)
+        container.uiPrefs.setTokenEconomyEnabled(economyEnabled)
+        container.uiPrefs.setConciseAnswers(concise)
+        container.uiPrefs.setTokenLimitsEnabled(limitsEnabled)
+        container.uiPrefs.setTokenLimit5h(clampedLimit5h)
+        container.uiPrefs.setTokenLimitDaily(clampedLimitDaily)
+        container.uiPrefs.setTokenLimitMonthly(clampedLimitMonthly)
+        container.uiPrefs.setToolResultDelayMs(clampedToolDelay)
         if (memorySnapshot.autoMemoryEnabled != autoMemory) {
             syncMemorySnapshot(memoryStore.setAutoMemoryEnabled(autoMemory))
             agentDirectiveSent = false
             connectorsDirectiveSent = false
             contextHeaderSent = false
         }
+    }
+
+    fun refreshTokenStats() {
+        tokenStats = tokenStatsStore.snapshot()
+    }
+
+    fun clearTokenStats() {
+        tokenStatsStore.reset()
+        tokenStats = tokenStatsStore.snapshot()
     }
 
     private data class StagedAttachment(val alpinePath: String, val file: File)
@@ -981,6 +1054,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         agentDirectiveSent = false
         connectorsDirectiveSent = false
         contextHeaderSent = false
+        lastSentReasoningLevel = -1
         liveDirectiveSent = false
         resetTokenTracking()
         streamStageOverride = ""
@@ -1063,6 +1137,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         agentDirectiveSent = false
         connectorsDirectiveSent = false
         contextHeaderSent = true
+        lastSentReasoningLevel = -1
         liveDirectiveSent = false
         agentAutoApprove = autoApproveCommands
         pendingScrollToMessageIndex = null
@@ -1112,6 +1187,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (streaming || uploadingAny) return
         val typedText = prompt.trim()
         if (typedText.isBlank() && readyIds.isEmpty()) return
+        tokenLimitProblem()?.let { problem ->
+            refreshTokenStats()
+            errorText = problem
+            return
+        }
 
         val previews = readyAttachments.map {
             MessageAttachmentPreview(isImage = it.isImage, preview = it.preview)
@@ -1169,25 +1249,32 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             staged.forEach { attachment ->
                 appendLine("- ${attachment.alpinePath} (${if (attachment.isImage) "изображение" else "файл"})")
             }
-            append(
-                "Файлы уже лежат в Alpine и доступны через shell/read по этим путям (/app_files/...). " +
-                    "Используй их в задаче: изображения можно открыть, скопировать в проект или закодировать " +
-                    "в base64, если это нужно для вёрстки."
-            )
+            append("Файлы уже в Alpine (/app_files/...): доступны через shell; изображения можно открыть, скопировать или закодировать в base64.")
         }
     }
 
     private fun buildStandardOutgoingPrompt(userText: String): String {
-        if (contextHeaderSent) return userText
+        val reasoningBlock = consumeReasoningDirective()
+        if (contextHeaderSent) {
+            return if (reasoningBlock.isEmpty()) {
+                userText
+            } else {
+                "$reasoningBlock\n\n[Запрос пользователя]\n$userText"
+            }
+        }
         contextHeaderSent = true
         val parts = mutableListOf<String>()
-        val mem = userMemory.trim()
+        if (reasoningBlock.isNotEmpty()) parts += reasoningBlock
+        val mem = TokenEconomy.clampPromptText(userMemory, TokenEconomy.MAX_USER_MEMORY_CHARS)
         if (mem.isNotEmpty()) {
             parts += "[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ]\n$mem"
         }
         val lang = responseLanguage.trim()
         if (lang.isNotEmpty()) {
             parts += "[НАСТРОЙКИ ОТВЕТА]\nОтвечай строго на языке: $lang"
+        }
+        if (conciseAnswers) {
+            parts += "[СТИЛЬ ОТВЕТА]\nОтвечай кратко и по делу: без вступлений, повторов и лишних примеров."
         }
         return if (parts.isEmpty()) userText else "${parts.joinToString("\n\n")}\n\n[Запрос пользователя]\n$userText"
     }
@@ -1233,7 +1320,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     ""
                 }
                 val attachmentsNote = if (withShellAgent) buildAttachmentsNote(attachments) else ""
+                val reasoningBlock = consumeReasoningDirective()
                 var outgoing = buildString {
+                    if (reasoningBlock.isNotEmpty()) {
+                        append(reasoningBlock)
+                        append("\n\n")
+                    }
                     if (withShellAgent && !agentDirectiveSent) {
                         append(
                             toolExecutor.buildDirective(
@@ -1244,7 +1336,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                                 connectorsBlock = connectorsBlock,
                                 workspace = activeWs,
                                 autoMemoryFacts = activeFacts,
-                                autoMemoryEnabled = autoMemoryEnabled
+                                autoMemoryEnabled = autoMemoryEnabled,
+                                conciseAnswers = conciseAnswers
                             )
                         )
                         append("\n\n[Запрос пользователя]\n")
@@ -1259,7 +1352,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             includeContextHeader = !contextHeaderSent,
                             workspace = activeWs,
                             autoMemoryFacts = activeFacts,
-                            autoMemoryEnabled = autoMemoryEnabled
+                            autoMemoryEnabled = autoMemoryEnabled,
+                            conciseAnswers = conciseAnswers
                         )
                         if (header.isNotBlank()) {
                             append(header)
@@ -1285,11 +1379,25 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     baseTools
                 }
 
+                val maxToolOutputChars = if (tokenEconomyEnabled) {
+                    TokenEconomy.ECONOMY_MAX_TOOL_OUTPUT_CHARS
+                } else {
+                    null
+                }
+                val sentOutputs = HashSet<String>()
                 var sawExternalConnectorOutput = false
                 var currentAssistantIdx = -1
-                val loopStartedMs = System.currentTimeMillis()
+                val toolDelayMs = toolResultDelayMs
 
                 for (step in 0 until MAX_AGENT_STEPS) {
+                    if (step > 0) {
+                        val problem = tokenLimitProblem()
+                        if (problem != null) {
+                            errorText = problem
+                            break
+                        }
+                        if (toolDelayMs > 0) delay(toolDelayMs.toLong())
+                    }
                     val assistantIdx = if (currentAssistantIdx >= 0) {
                         currentAssistantIdx
                     } else {
@@ -1309,6 +1417,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     streamStageOverride = ""
 
                     var rawResponse = ""
+                    var stepResponseChars = 0
+                    var stepThinkingChars = 0
                     chatRepo.sendReduced(
                         session = session ?: currentSession,
                         prompt = outgoing,
@@ -1318,6 +1428,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     ) { event, snapshot ->
                         if (event is DeepSeekChatEvent.Delta || event is DeepSeekChatEvent.Finished) {
                             rawResponse = snapshot.responseText
+                            stepResponseChars = snapshot.responseText.length
+                            stepThinkingChars = snapshot.thinkingText.length
                         }
                         applyEvent(
                             event = event,
@@ -1333,11 +1445,17 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     }
                     freezeTurnElapsed()
                     updateUsageMetrics()
+                    recordRequestUsage(
+                        isAgent = true,
+                        extraInputChars = (outgoing.length - if (step == 0) initialUserText.length else 0)
+                            .coerceAtLeast(0),
+                        generatedChars = stepResponseChars + stepThinkingChars
+                    )
 
                     val parsedCalls = DeepSeekToolParser.extractToolCalls(
                         rawResponse,
                         allowedTools
-                    )
+                    ).distinctBy { it.tool + "\u0000" + it.args.toString() }
                     if (parsedCalls.isEmpty()) break
 
                     val outputs = mutableListOf<String>()
@@ -1408,7 +1526,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         messages[assistantIdx] = runningMsg
                         streamStageOverride = AppI18n.s("Выполняет ${call.tool}…", "Running ${call.tool}…")
 
-                        val result = toolExecutor.execute(call.tool, call.args, defaultTimeoutSec = commandTimeoutSec)
+                        val result = toolExecutor.execute(
+                            call.tool,
+                            call.args,
+                            defaultTimeoutSec = commandTimeoutSec,
+                            maxOutputChars = maxToolOutputChars
+                        )
+                        if (result.savedChars > 0) {
+                            recordSavedChars(result.savedChars)
+                        }
                         if (call.tool in DeepSeekToolParser.MEMORY_TOOLS) {
                             syncMemorySnapshot(memoryStore.snapshot())
                         } else if (isExternalConnector) {
@@ -1430,27 +1556,33 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             eventsList.toList(),
                             doneEvent
                         )
-                        outputs += result.outputForModel
+                        val duplicateOutput = result.ok && !sentOutputs.add(result.outputForModel)
+                        val modelOutput = if (duplicateOutput) {
+                            val short = "TOOL=${result.tool} STATUS=OK DUPLICATE_OUTPUT\n" +
+                                "Вывод совпадает с уже полученным ранее результатом; " +
+                                "используй его из предыдущего шага и не повторяй вызов без изменений."
+                            recordSavedChars((result.outputForModel.length - short.length).coerceAtLeast(0))
+                            short
+                        } else {
+                            result.outputForModel
+                        }
+                        outputs += modelOutput
+                        val toolOutputTokens = (modelOutput.length / calibratedCharsPerToken).roundToLong()
+                        tokenStatsStore.recordToolOutput(toolOutputTokens, calls = 1)
                     }
+                    tokenStats = tokenStatsStore.snapshot()
 
                     val onlyMemoryCalls = parsedCalls.all { it.tool in DeepSeekToolParser.MEMORY_TOOLS }
                     val hasVisibleAnswer = messages.getOrNull(assistantIdx)?.text?.isNotBlank() == true
                     if (outputs.isEmpty() || (onlyMemoryCalls && hasVisibleAnswer)) break
                     currentAssistantIdx = assistantIdx
                     val nextStep = step + 2
-                    val elapsedSec = ((System.currentTimeMillis() - loopStartedMs) / 100L) / 10.0
-                    val ctxPct = (liveMetrics.contextFraction * 100f).toInt().coerceIn(0, 100)
-                    val meter = if (liveMetrics.totalTokens > 0L) {
-                        "шаг $nextStep/$MAX_AGENT_STEPS · контекст ${liveMetrics.totalTokens} т ($ctxPct%) · ${elapsedSec}с"
+                    outgoing = if (nextStep >= MAX_AGENT_STEPS) {
+                        "[шаг $nextStep/$MAX_AGENT_STEPS — лимит шагов, подведи итог для пользователя без вызова инструментов]\n" +
+                            "[TOOL OUTPUT]\n${outputs.joinToString("\n\n")}"
                     } else {
-                        "шаг $nextStep/$MAX_AGENT_STEPS · ${elapsedSec}с"
+                        "[TOOL OUTPUT]\n${outputs.joinToString("\n\n")}"
                     }
-                    val note = if (nextStep >= MAX_AGENT_STEPS) {
-                        "[$meter — лимит шагов, подведи итог для пользователя без вызова инструментов]"
-                    } else {
-                        "[$meter]"
-                    }
-                    outgoing = "$note\n[TOOL OUTPUT]\n${outputs.joinToString("\n\n")}"
                 }
             } catch (_: CancellationException) {
                 val idx = activeAssistantIndex
@@ -1716,8 +1848,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         startUsageTicker()
 
         activeJob = viewModelScope.launch {
+            var receivedAnyEvent = false
             try {
                 block { event, snapshot ->
+                    receivedAnyEvent = true
                     applyEvent(event, snapshot, userIndex, assistantIndex, baseText, stripAgentMarkup = stripMarkup)
                 }
             } catch (_: CancellationException) {
@@ -1732,6 +1866,18 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             } finally {
                 freezeTurnElapsed()
                 streaming = false
+                activeAssistantIndex = assistantIndex
+                updateUsageMetrics()
+                val target = messages.getOrNull(assistantIndex)
+                val generatedChars = ((target?.text?.length ?: 0) - baseText.length).coerceAtLeast(0) +
+                    (target?.thinking?.length ?: 0)
+                if (receivedAnyEvent || exactInputTokens > 0L || exactOutputTokens > 0L) {
+                    recordRequestUsage(
+                        isAgent = false,
+                        extraInputChars = 0,
+                        generatedChars = generatedChars
+                    )
+                }
                 activeAssistantIndex = null
                 activeResponseMessageId = null
                 stopUsageTicker()
@@ -2067,6 +2213,49 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         )
     }
 
+    private fun recordRequestUsage(
+        isAgent: Boolean,
+        extraInputChars: Int,
+        generatedChars: Int
+    ) {
+        val estInput = turnBaseTokens + ((activeTurnUserChars + extraInputChars).coerceAtLeast(0) /
+            calibratedCharsPerToken).roundToLong()
+        val estOutput = (generatedChars.coerceAtLeast(0) / calibratedCharsPerToken).roundToLong()
+        val input = exactInputTokens.takeIf { it > 0L } ?: estInput
+        val output = exactOutputTokens.takeIf { it > 0L } ?: estOutput
+        if (input <= 0L && output <= 0L) return
+        tokenStatsStore.record(input, output, isAgent = isAgent)
+        tokenStats = tokenStatsStore.snapshot()
+    }
+
+    private fun recordSavedChars(chars: Int) {
+        if (chars <= 0) return
+        val tokens = (chars / calibratedCharsPerToken).roundToLong()
+        if (tokens <= 0L) return
+        tokenStatsStore.addSavedTokens(tokens)
+        tokenStats = tokenStatsStore.snapshot()
+    }
+
+    private fun tokenLimitProblem(): String? {
+        if (!tokenLimitsEnabled) return null
+        val snap = tokenStatsStore.snapshot()
+        return when {
+            snap.last5hTokens >= tokenLimit5h -> AppI18n.s(
+                "Достигнут лимит токенов за 5 часов: ${snap.last5hTokens} / $tokenLimit5h. Увеличьте лимит в настройках или подождите.",
+                "5-hour token limit reached: ${snap.last5hTokens} / $tokenLimit5h. Raise the limit in Settings or wait."
+            )
+            snap.todayTokens >= tokenLimitDaily -> AppI18n.s(
+                "Достигнут дневной лимит токенов: ${snap.todayTokens} / $tokenLimitDaily. Увеличьте лимит в настройках.",
+                "Daily token limit reached: ${snap.todayTokens} / $tokenLimitDaily. Raise the limit in Settings."
+            )
+            snap.monthTokens >= tokenLimitMonthly -> AppI18n.s(
+                "Достигнут месячный лимит токенов: ${snap.monthTokens} / $tokenLimitMonthly. Увеличьте лимит в настройках.",
+                "Monthly token limit reached: ${snap.monthTokens} / $tokenLimitMonthly. Raise the limit in Settings."
+            )
+            else -> null
+        }
+    }
+
     fun startLiveMode() {
         if (liveState.active) return
         activeJob?.cancel()
@@ -2287,6 +2476,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         turnStartAt: Long,
         asrMs: Long
     ) = coroutineScope {
+        tokenLimitProblem()?.let { problem ->
+            liveState = liveState.copy(errorText = problem)
+            return@coroutineScope
+        }
         val sessStart = android.os.SystemClock.elapsedRealtime()
         val currentSession = ensureActiveSession()
         val sessionMs = android.os.SystemClock.elapsedRealtime() - sessStart
@@ -2313,6 +2506,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         var llmDoneAt = 0L
 
         val sseJob = launch {
+            var liveGeneratedChars = 0
             try {
                 chatRepo.sendReduced(
                     session = session ?: currentSession,
@@ -2324,6 +2518,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     if (event is DeepSeekChatEvent.Ready && event.responseMessageId != null) {
                         if (readyAt == 0L) readyAt = android.os.SystemClock.elapsedRealtime()
                         readyMessageId.complete(event.responseMessageId)
+                    }
+                    if (event is DeepSeekChatEvent.Delta || event is DeepSeekChatEvent.Finished) {
+                        liveGeneratedChars = snapshot.responseText.length + snapshot.thinkingText.length
                     }
                     applyEvent(
                         event = event,
@@ -2343,6 +2540,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 llmDoneAt = android.os.SystemClock.elapsedRealtime()
                 freezeTurnElapsed()
                 streaming = false
+                recordRequestUsage(
+                    isAgent = false,
+                    extraInputChars = (outgoing.length - userText.length).coerceAtLeast(0),
+                    generatedChars = liveGeneratedChars
+                )
                 activeAssistantIndex = null
                 activeResponseMessageId = null
                 stopUsageTicker()
@@ -2499,20 +2701,22 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     private fun buildLiveOutgoingPrompt(userText: String): String {
         val parts = mutableListOf<String>()
+        val reasoningBlock = consumeReasoningDirective()
+        if (reasoningBlock.isNotEmpty()) parts += reasoningBlock
         if (!contextHeaderSent) {
             contextHeaderSent = true
-            userMemory.trim().takeIf { it.isNotEmpty() }?.let { mem ->
-                parts += "[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ]\n$mem"
-            }
+            TokenEconomy.clampPromptText(userMemory, TokenEconomy.MAX_USER_MEMORY_CHARS)
+                .takeIf { it.isNotEmpty() }?.let { mem ->
+                    parts += "[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ]\n$mem"
+                }
             responseLanguage.trim().takeIf { it.isNotEmpty() }?.let { lang ->
                 parts += "[НАСТРОЙКИ ОТВЕТА]\nОтвечай строго на языке: $lang"
             }
         }
         if (!liveDirectiveSent) {
             liveDirectiveSent = true
-            parts += "[ГОЛОСОВОЙ LIVE-РЕЖИМ]\nПользователь говорит с тобой голосом в реальном времени. " +
-                "Отвечай естественно, живо и кратко (обычно 1–3 предложения), " +
-                "без markdown-таблиц, списков со звёздочками и длинного кода, если не просили диктовать подробно."
+            parts += "[ГОЛОСОВОЙ LIVE-РЕЖИМ]\nПользователь говорит голосом в реальном времени. " +
+                "Отвечай живо и кратко (1–3 предложения), без markdown-таблиц, списков и длинного кода."
         }
         return if (parts.isEmpty()) userText else "${parts.joinToString("\n\n")}\n\n[Речь пользователя]\n$userText"
     }

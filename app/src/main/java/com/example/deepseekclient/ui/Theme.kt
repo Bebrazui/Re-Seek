@@ -18,6 +18,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.deepseekclient.R
+import com.example.deepseekclient.data.ReasoningLevels
+import com.example.deepseekclient.data.TokenEconomy
 
 object ThemeTokens {
     val Success = Color(0xFF10B981)
@@ -168,7 +170,8 @@ class DeepSeekUiPrefs(context: Context) {
     fun userMemory(): String = prefs.getString(KEY_USER_MEMORY, "").orEmpty()
 
     fun setUserMemory(memory: String) {
-        prefs.edit().putString(KEY_USER_MEMORY, memory).apply()
+        val capped = TokenEconomy.clampPromptText(memory, TokenEconomy.MAX_USER_MEMORY_CHARS)
+        prefs.edit().putString(KEY_USER_MEMORY, capped).apply()
     }
 
     fun photoPickerMode(): String = prefs.getString(KEY_PHOTO_PICKER_MODE, PickerModeIds.SYSTEM) ?: PickerModeIds.SYSTEM
@@ -203,6 +206,70 @@ class DeepSeekUiPrefs(context: Context) {
         prefs.edit().putString(KEY_APP_LANGUAGE, language.code).apply()
     }
 
+    fun tokenEconomyEnabled(): Boolean = prefs.getBoolean(KEY_TOKEN_ECONOMY, true)
+
+    fun setTokenEconomyEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TOKEN_ECONOMY, enabled).apply()
+    }
+
+    fun conciseAnswers(): Boolean = prefs.getBoolean(KEY_CONCISE_ANSWERS, false)
+
+    fun setConciseAnswers(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CONCISE_ANSWERS, enabled).apply()
+    }
+
+    fun tokenLimitsEnabled(): Boolean = prefs.getBoolean(KEY_TOKEN_LIMITS_ENABLED, false)
+
+    fun setTokenLimitsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TOKEN_LIMITS_ENABLED, enabled).apply()
+    }
+
+    fun tokenLimit5h(): Long = prefs.getLong(KEY_TOKEN_LIMIT_5H, TokenEconomy.DEFAULT_TOKEN_LIMIT_5H)
+        .coerceIn(TokenEconomy.MIN_TOKEN_LIMIT, TokenEconomy.MAX_TOKEN_LIMIT)
+
+    fun setTokenLimit5h(tokens: Long) {
+        prefs.edit()
+            .putLong(KEY_TOKEN_LIMIT_5H, tokens.coerceIn(TokenEconomy.MIN_TOKEN_LIMIT, TokenEconomy.MAX_TOKEN_LIMIT))
+            .apply()
+    }
+
+    fun tokenLimitDaily(): Long = prefs.getLong(KEY_TOKEN_LIMIT_DAILY, TokenEconomy.DEFAULT_TOKEN_LIMIT_DAILY)
+        .coerceIn(TokenEconomy.MIN_TOKEN_LIMIT, TokenEconomy.MAX_TOKEN_LIMIT)
+
+    fun setTokenLimitDaily(tokens: Long) {
+        prefs.edit()
+            .putLong(KEY_TOKEN_LIMIT_DAILY, tokens.coerceIn(TokenEconomy.MIN_TOKEN_LIMIT, TokenEconomy.MAX_TOKEN_LIMIT))
+            .apply()
+    }
+
+    fun tokenLimitMonthly(): Long = prefs.getLong(KEY_TOKEN_LIMIT_MONTHLY, TokenEconomy.DEFAULT_TOKEN_LIMIT_MONTHLY)
+        .coerceIn(TokenEconomy.MIN_TOKEN_LIMIT, TokenEconomy.MAX_TOKEN_LIMIT)
+
+    fun setTokenLimitMonthly(tokens: Long) {
+        prefs.edit()
+            .putLong(KEY_TOKEN_LIMIT_MONTHLY, tokens.coerceIn(TokenEconomy.MIN_TOKEN_LIMIT, TokenEconomy.MAX_TOKEN_LIMIT))
+            .apply()
+    }
+
+    fun toolResultDelayMs(): Int = prefs.getInt(KEY_TOOL_RESULT_DELAY_MS, TokenEconomy.DEFAULT_TOOL_RESULT_DELAY_MS)
+        .coerceIn(0, TokenEconomy.MAX_TOOL_RESULT_DELAY_MS)
+
+    fun setToolResultDelayMs(delayMs: Int) {
+        prefs.edit()
+            .putInt(KEY_TOOL_RESULT_DELAY_MS, delayMs.coerceIn(0, TokenEconomy.MAX_TOOL_RESULT_DELAY_MS))
+            .apply()
+    }
+
+    fun reasoningLevel(): Int =
+        prefs.getInt(KEY_REASONING_LEVEL, ReasoningLevels.DEFAULT_LEVEL)
+            .coerceIn(ReasoningLevels.MIN_LEVEL, ReasoningLevels.MAX_LEVEL)
+
+    fun setReasoningLevel(level: Int) {
+        prefs.edit()
+            .putInt(KEY_REASONING_LEVEL, ReasoningLevels.clamp(level))
+            .apply()
+    }
+
     private companion object {
         const val KEY_DARK_THEME = "dark_theme"
         const val KEY_AUTO_APPROVE = "agent_auto_approve"
@@ -214,6 +281,14 @@ class DeepSeekUiPrefs(context: Context) {
         const val KEY_CUSTOM_PICKERS = "custom_pickers_json"
         const val KEY_UI_SCALE = "ui_scale"
         const val KEY_APP_LANGUAGE = "app_language"
+        const val KEY_TOKEN_ECONOMY = "token_economy_enabled"
+        const val KEY_CONCISE_ANSWERS = "concise_answers"
+        const val KEY_TOKEN_LIMITS_ENABLED = "token_limits_enabled"
+        const val KEY_TOKEN_LIMIT_5H = "token_limit_5h"
+        const val KEY_TOKEN_LIMIT_DAILY = "token_limit_daily"
+        const val KEY_TOKEN_LIMIT_MONTHLY = "token_limit_monthly"
+        const val KEY_TOOL_RESULT_DELAY_MS = "tool_result_delay_ms"
+        const val KEY_REASONING_LEVEL = "reasoning_level"
     }
 }
 

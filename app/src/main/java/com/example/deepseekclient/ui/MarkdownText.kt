@@ -20,20 +20,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -45,8 +38,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
@@ -190,10 +181,9 @@ fun MarkdownContent(
 @Composable
 private fun MarkdownCodeBlock(lang: String, code: String) {
     val du = MaterialTheme.deepUpgrade
-    @Suppress("DEPRECATION")
-    val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
-    var copied by remember { mutableStateOf(false) }
+    val highlighted = remember(code, lang, du.isDark) {
+        CodeSyntaxHighlighter.highlight(code, lang, du.isDark)
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -216,29 +206,17 @@ private fun MarkdownCodeBlock(lang: String, code: String) {
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace
                 )
-                IconButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(code))
-                        copied = true
-                        scope.launch {
-                            delay(1400)
-                            copied = false
-                        }
-                    },
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = if (copied) AppIcons.Check else AppIcons.Copy,
-                        contentDescription = tr("Копировать код", "Copy code"),
-                        tint = if (copied) du.accentOk else du.textMuted,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
+                CodeBlockActionButtons(
+                    code = code,
+                    lang = lang,
+                    buttonSize = 28.dp,
+                    iconSize = 14.dp
+                )
             }
             HorizontalDivider(color = du.borderSubtle)
             SelectionContainer {
                 Text(
-                    text = code,
+                    text = highlighted,
                     color = du.textPrimary,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.5.sp,

@@ -43,7 +43,7 @@ class MemoryWorkspacePolicyTest {
         }
         assertEquals(MemoryFactPolicy.MAX_FACTS, facts.size)
         assertTrue(MemoryFactPolicy.totalChars(facts) <= MemoryFactPolicy.MAX_TOTAL_CHARS)
-        assertTrue(facts.first().text.contains("номер 5"))
+        assertTrue(facts.first().text.contains("номер ${21 - MemoryFactPolicy.MAX_FACTS}"))
         assertTrue(facts.last().text.contains("номер 20"))
     }
 
@@ -73,6 +73,49 @@ class MemoryWorkspacePolicyTest {
         assertEquals(1, calls.size)
         assertEquals("memory.save", calls[0].tool)
         assertEquals("Хорошо, запомнил ваш стек.", DeepSeekToolParser.stripMarkup(raw, isStreaming = false))
+    }
+
+    @Test
+    fun replaceFactOverwritesMatchingFactAndFallsBackToUpsert() {
+        var facts = emptyList<MemoryFact>()
+        facts = MemoryFactPolicy.upsertFact(facts, "Пользователь пишет на Kotlin", 1L).facts
+        facts = MemoryFactPolicy.upsertFact(facts, "Основной сервер работает на порту 8080", 2L).facts
+
+        val updated = MemoryFactPolicy.replaceFact(
+            existing = facts,
+            rawQuery = "сервер 8080",
+            rawFact = "Основной сервер работает на порту 9090",
+            nowMs = 300L
+        )
+        assertTrue(updated.replacedExisting)
+        assertEquals(2, updated.facts.size)
+        assertEquals("Основной сервер работает на порту 9090", updated.savedFact?.text)
+        assertTrue(updated.facts.none { it.text.contains("8080") })
+        assertEquals(300L, updated.savedFact?.updatedAtMs)
+
+        val added = MemoryFactPolicy.replaceFact(
+            existing = updated.facts,
+            rawQuery = "несуществующий факт",
+            rawFact = "Любимый редактор — Android Studio",
+            nowMs = 400L
+        )
+        assertEquals(3, added.facts.size)
+        assertEquals("Любимый редактор — Android Studio", added.savedFact?.text)
+    }
+
+    @Test
+    fun parsesMemoryUpdateAliases() {
+        val raw = """
+            Обновляю факт.
+            ```json:tool
+            {"tool":"memory_update","query":"сервер 8080","fact":"сервер работает на порту 9090"}
+            ```
+        """.trimIndent()
+        val calls = DeepSeekToolParser.extractToolCalls(raw, DeepSeekToolParser.MEMORY_TOOLS)
+        assertEquals(1, calls.size)
+        assertEquals("memory.update", calls[0].tool)
+        assertEquals("сервер 8080", calls[0].args.optString("query"))
+        assertEquals("сервер работает на порту 9090", calls[0].args.optString("fact"))
     }
 
     @Test

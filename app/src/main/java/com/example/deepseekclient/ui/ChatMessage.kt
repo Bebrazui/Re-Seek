@@ -27,6 +27,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,14 +57,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +84,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+@Immutable
 data class ChatMessage(
     val text: String,
     val fromUser: Boolean,
@@ -117,16 +125,21 @@ fun MessageBubble(
         launch { revealOffset.animateTo(0f, spec) }
     }
 
-    var expandedBlockKeys by rememberSaveable(
+    var blockStateSpec by rememberSaveable(
         message.regenerateMessageId ?: message.messageId,
         message.fromUser
     ) { mutableStateOf("") }
-    fun isBlockExpanded(key: String): Boolean =
-        expandedBlockKeys.split(',').any { it == key }
-    fun toggleBlock(key: String) {
-        val currentSet = expandedBlockKeys.split(',').filter { it.isNotEmpty() }.toMutableSet()
-        if (!currentSet.add(key)) currentSet.remove(key)
-        expandedBlockKeys = currentSet.joinToString(",")
+    val blockStates = remember(blockStateSpec) { parseDisclosureStates(blockStateSpec) }
+    fun cycleThinkingBlock(key: String) {
+        val next = LinkedHashMap(parseDisclosureStates(blockStateSpec))
+        val updated = nextThinkingState(next[key] ?: BlockDisclosureState.Closed)
+        if (updated == BlockDisclosureState.Closed) next.remove(key) else next[key] = updated
+        blockStateSpec = encodeDisclosureStates(next)
+    }
+    fun toggleFullBlock(key: String) {
+        val next = LinkedHashMap(parseDisclosureStates(blockStateSpec))
+        if (next[key] == null) next[key] = BlockDisclosureState.Full else next.remove(key)
+        blockStateSpec = encodeDisclosureStates(next)
     }
 
     fun copyMessageText() {
@@ -292,15 +305,25 @@ fun MessageBubble(
                                         val key = "proc_${item.blockIndex}"
                                         val canExpand = processBlockCanExpand(item.block)
                                         val iconTint = processBlockIconTint(item.block)
+                                        val isThinking = item.block.type == ChatBlockType.THINK
+                                        val blockState = if (isThinking) {
+                                            blockStates[key] ?: BlockDisclosureState.Closed
+                                        } else if (blockStates[key] != null) {
+                                            BlockDisclosureState.Full
+                                        } else {
+                                            BlockDisclosureState.Closed
+                                        }
                                         CompactDisclosureBlock(
                                             icon = icon,
                                             title = title,
-                                            expanded = isBlockExpanded(key),
-                                            onToggle = { toggleBlock(key) },
+                                            state = blockState,
+                                            onToggle = {
+                                                if (isThinking) cycleThinkingBlock(key) else toggleFullBlock(key)
+                                            },
                                             iconTint = iconTint,
                                             expandable = canExpand
-                                        ) {
-                                            ProcessBlockBody(item.block)
+                                        ) { compact ->
+                                            ProcessBlockBody(item.block, compact)
                                         }
                                     }
                                     is TimelineItem.WorkGroup -> {
@@ -313,10 +336,10 @@ fun MessageBubble(
                                         CompactDisclosureBlock(
                                             icon = AppIcons.Work,
                                             title = tr("Работа", "Work"),
-                                            expanded = isBlockExpanded(groupKey),
-                                            onToggle = { toggleBlock(groupKey) },
+                                            state = if (blockStates[groupKey] != null) BlockDisclosureState.Full else BlockDisclosureState.Closed,
+                                            onToggle = { toggleFullBlock(groupKey) },
                                             iconTint = if (hasFailure) du.accentDanger else du.textDim
-                                        ) {
+                                        ) { _ ->
                                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 item.entries.forEach { entry ->
                                                     val childTitle = when (entry.block.type) {
@@ -334,15 +357,25 @@ fun MessageBubble(
                                                         ChatBlockType.RESPONSE -> ""
                                                     }
                                                     val childKey = "proc_${entry.blockIndex}"
+                                                    val childThinking = entry.block.type == ChatBlockType.THINK
+                                                    val childState = if (childThinking) {
+                                                        blockStates[childKey] ?: BlockDisclosureState.Closed
+                                                    } else if (blockStates[childKey] != null) {
+                                                        BlockDisclosureState.Full
+                                                    } else {
+                                                        BlockDisclosureState.Closed
+                                                    }
                                                     CompactDisclosureBlock(
                                                         icon = processBlockIcon(entry.block),
                                                         title = childTitle,
-                                                        expanded = isBlockExpanded(childKey),
-                                                        onToggle = { toggleBlock(childKey) },
+                                                        state = childState,
+                                                        onToggle = {
+                                                            if (childThinking) cycleThinkingBlock(childKey) else toggleFullBlock(childKey)
+                                                        },
                                                         iconTint = processBlockIconTint(entry.block),
                                                         expandable = processBlockCanExpand(entry.block)
-                                                    ) {
-                                                        ProcessBlockBody(entry.block)
+                                                    ) { compact ->
+                                                        ProcessBlockBody(entry.block, compact)
                                                     }
                                                 }
                                             }
@@ -607,28 +640,103 @@ private fun processBlockIconTint(block: ChatStreamBlock): Color {
 }
 
 @Composable
-private fun ProcessBlockBody(block: ChatStreamBlock) {
+private fun ProcessBlockBody(block: ChatStreamBlock, compact: Boolean = false) {
     val du = MaterialTheme.deepUpgrade
-    if (block.type == ChatBlockType.TOOL) {
-        val detail = block.toolEvent?.detail.orEmpty()
-        if (detail.isNotBlank()) {
+    when {
+        block.type == ChatBlockType.TOOL -> {
+            val detail = block.toolEvent?.detail.orEmpty()
+            if (detail.isNotBlank()) {
+                SelectionContainer {
+                    Text(
+                        text = detail,
+                        color = du.textMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+        }
+        block.type == ChatBlockType.THINK && compact -> ThinkingCompactText(block.text)
+        block.type == ChatBlockType.THINK -> ThinkingFullText(block.text)
+        else -> {
             SelectionContainer {
                 Text(
-                    text = detail,
+                    text = block.text,
                     color = du.textMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp
+                    style = MaterialTheme.typography.bodySmall
                 )
             }
         }
-    } else {
-        SelectionContainer {
-            Text(
-                text = block.text,
-                color = du.textMuted,
-                style = MaterialTheme.typography.bodySmall
-            )
+    }
+}
+
+@Composable
+private fun ThinkingCompactText(text: String) {
+    val du = MaterialTheme.deepUpgrade
+    val snippet = remember(text) { compactThinkingSnippet(text) }
+    val scrollState = rememberScrollState()
+    val viewportHeight = with(LocalDensity.current) {
+        (MaterialTheme.typography.bodySmall.lineHeight * THINKING_COMPACT_LINES.toFloat()).toDp()
+    }
+    LaunchedEffect(scrollState, snippet) {
+        snapshotFlow { scrollState.maxValue }.collect { max ->
+            scrollState.scrollTo(max)
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(viewportHeight)
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to Color.Transparent,
+                            0.14f to Color.Black,
+                            0.86f to Color.Black,
+                            1f to Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = size.height
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+    ) {
+        Text(
+            text = snippet.ifEmpty { " " },
+            color = du.textMuted,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState, enabled = false)
+        )
+    }
+}
+
+@Composable
+private fun ThinkingFullText(text: String) {
+    val du = MaterialTheme.deepUpgrade
+    val chunks = remember(text) { chunkTextForDisplay(text) }
+    SelectionContainer {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            chunks.forEachIndexed { index, raw ->
+                // Drop the boundary line break: the next Text already starts on a new line.
+                val chunk = if (index < chunks.lastIndex) {
+                    raw.removeSuffix("\n").removeSuffix("\r")
+                } else {
+                    raw
+                }
+                Text(
+                    text = chunk.ifEmpty { " " },
+                    color = du.textMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
@@ -637,17 +745,22 @@ private fun ProcessBlockBody(block: ChatStreamBlock) {
 private fun CompactDisclosureBlock(
     icon: ImageVector,
     title: String,
-    expanded: Boolean,
+    state: BlockDisclosureState,
     onToggle: () -> Unit,
     iconTint: Color = Color.Unspecified,
     expandable: Boolean = true,
-    content: @Composable () -> Unit
+    content: @Composable (compact: Boolean) -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
     val easeOut = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
     val resolvedIconTint = if (iconTint == Color.Unspecified) du.textDim else iconTint
+    val effectiveState = if (expandable) state else BlockDisclosureState.Closed
     val arrowRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
+        targetValue = when (effectiveState) {
+            BlockDisclosureState.Closed -> 0f
+            BlockDisclosureState.Compact -> 90f
+            BlockDisclosureState.Full -> 180f
+        },
         animationSpec = tween(220, easing = easeOut),
         label = "collapseArrow"
     )
@@ -685,7 +798,7 @@ private fun CompactDisclosureBlock(
             }
         }
         AnimatedVisibility(
-            visible = expanded && expandable,
+            visible = effectiveState != BlockDisclosureState.Closed,
             enter = fadeIn(tween(200, easing = easeOut)) + expandVertically(tween(240, easing = easeOut)),
             exit = fadeOut(tween(150, easing = easeOut)) + shrinkVertically(tween(180, easing = easeOut))
         ) {
@@ -704,8 +817,95 @@ private fun CompactDisclosureBlock(
                     }
                     .padding(start = 10.dp)
             ) {
-                content()
+                content(effectiveState == BlockDisclosureState.Compact)
             }
         }
     }
 }
+
+internal enum class BlockDisclosureState { Closed, Compact, Full }
+
+internal fun nextThinkingState(current: BlockDisclosureState): BlockDisclosureState = when (current) {
+    BlockDisclosureState.Closed -> BlockDisclosureState.Compact
+    BlockDisclosureState.Compact -> BlockDisclosureState.Full
+    BlockDisclosureState.Full -> BlockDisclosureState.Closed
+}
+
+private fun parseDisclosureStates(spec: String): Map<String, BlockDisclosureState> {
+    if (spec.isEmpty()) return emptyMap()
+    val out = LinkedHashMap<String, BlockDisclosureState>()
+    spec.split(',').forEach { token ->
+        if (token.isEmpty()) return@forEach
+        val sep = token.indexOf('=')
+        if (sep < 0) {
+            // Legacy saved expanded keys.
+            out[token] = BlockDisclosureState.Full
+        } else {
+            val key = token.substring(0, sep)
+            val state = when (token.substring(sep + 1)) {
+                "1" -> BlockDisclosureState.Compact
+                "2" -> BlockDisclosureState.Full
+                else -> BlockDisclosureState.Closed
+            }
+            if (state != BlockDisclosureState.Closed) out[key] = state
+        }
+    }
+    return out
+}
+
+private fun encodeDisclosureStates(states: Map<String, BlockDisclosureState>): String =
+    states.entries.joinToString(",") { (key, state) ->
+        val code = if (state == BlockDisclosureState.Compact) "1" else "2"
+        "$key=$code"
+    }
+
+/** Keeps the newest part of a long thinking stream so the compact viewport can stay pinned to its end. */
+internal fun compactThinkingSnippet(
+    text: String,
+    maxChars: Int = THINKING_COMPACT_SNIPPET_CHARS
+): String {
+    if (text.isEmpty() || maxChars <= 0) return ""
+    var end = text.length
+    while (end > 0 && text[end - 1].isWhitespace()) end--
+    if (end == 0) return ""
+    var start = (end - maxChars).coerceAtLeast(0)
+    if (start > 0) {
+        var boundary = -1
+        for (i in start until end) {
+            val c = text[i]
+            if (c == '\n' || c == ' ') {
+                boundary = i
+                break
+            }
+        }
+        if (boundary >= 0) start = boundary + 1
+    }
+    return text.substring(start, end)
+}
+
+/** Splits long thinking text into stable prefix-preserving chunks so streaming only relayouts the tail. */
+internal fun chunkTextForDisplay(
+    text: String,
+    maxChars: Int = THINKING_FULL_CHUNK_CHARS
+): List<String> {
+    if (text.isEmpty()) return emptyList()
+    if (maxChars <= 0 || text.length <= maxChars) return listOf(text)
+    val chunks = ArrayList<String>((text.length + maxChars - 1) / maxChars)
+    var start = 0
+    while (start < text.length) {
+        var end = minOf(start + maxChars, text.length)
+        if (end < text.length) {
+            val minBreak = start + (maxChars * 2 / 3)
+            val newline = text.lastIndexOf('\n', end - 1)
+            if (newline >= minBreak) end = newline + 1
+            if (end < text.length && end > start && Character.isHighSurrogate(text[end - 1])) end++
+        }
+        chunks += text.substring(start, end)
+        start = end
+    }
+    return chunks
+}
+
+private const val THINKING_COMPACT_LINES = 6
+private const val THINKING_COMPACT_SNIPPET_CHARS = 1400
+private const val THINKING_FULL_CHUNK_CHARS = 1800

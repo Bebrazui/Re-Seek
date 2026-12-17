@@ -23,6 +23,7 @@ import com.example.deepseekclient.data.MemoryWorkspaceStore
 import com.example.deepseekclient.data.MfaTrustedDeviceManager
 import com.example.deepseekclient.data.ShumeiPreferencesStore
 import com.example.deepseekclient.data.SseStreamClient
+import com.example.deepseekclient.data.TokenStatsStore
 import com.example.deepseekclient.data.connectors.ConnectorRepository
 import com.example.deepseekclient.data.connectors.ConnectorRuntime
 import com.example.deepseekclient.data.connectors.ConnectorSecretStore
@@ -100,6 +101,7 @@ class AppContainer(val app: Application) {
     val connectorRuntime = ConnectorRuntime(app, connectorRepo, connectorSecrets)
     val memoryWorkspaceStore = MemoryWorkspaceStore(app)
     val chatSearchIndex = ChatSearchIndexStore(app)
+    val tokenStatsStore = TokenStatsStore(app)
     val toolExecutor = AgentToolExecutor(alpineRuntime, connectorRuntime, memoryWorkspaceStore)
 }
 

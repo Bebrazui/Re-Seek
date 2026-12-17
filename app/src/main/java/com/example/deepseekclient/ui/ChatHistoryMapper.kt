@@ -18,6 +18,8 @@ private val DIRECTIVE_PREFIXES = listOf(
     "[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ]",
     "[АВТОПАМЯТЬ",
     "[НАСТРОЙКИ ОТВЕТА]",
+    "[СТИЛЬ ОТВЕТА]",
+    "[УРОВЕНЬ РАССУЖДЕНИЯ:",
     "[ГОЛОСОВОЙ LIVE-РЕЖИМ]"
 )
 private const val TOOL_OUTPUT_MARKER = "[TOOL OUTPUT]\n"
