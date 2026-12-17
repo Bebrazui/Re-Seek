@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.deepseekclient"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
     val releaseKeystoreFile = System.getenv("RE_SEEK_KEYSTORE_PATH")
         ?.takeIf { it.isNotBlank() }

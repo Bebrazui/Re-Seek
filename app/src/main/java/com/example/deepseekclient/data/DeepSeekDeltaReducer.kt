@@ -312,12 +312,14 @@ object UsageBreakdownParser {
 enum class ChatBlockType {
     THINK,
     SEARCH,
+    TOOL,
     RESPONSE
 }
 
 data class ChatStreamBlock(
     val type: ChatBlockType,
-    val text: String
+    val text: String,
+    val toolEvent: AgentToolEvent? = null
 )
 
 data class DeepSeekChatSnapshot(

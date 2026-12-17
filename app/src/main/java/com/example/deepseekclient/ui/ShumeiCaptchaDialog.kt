@@ -74,7 +74,7 @@ class InteractiveShumeiCaptchaCoordinator {
     }
 
     internal fun onCancel() {
-        pending?.completeExceptionally(AuthPrerequisiteMissing("Проверка Shumei отменена"))
+        pending?.completeExceptionally(AuthPrerequisiteMissing(AppI18n.s("Проверка Shumei отменена", "Shumei verification cancelled")))
         isVisible = false
     }
 }
@@ -95,7 +95,7 @@ fun ShumeiCaptchaDialog(coordinator: InteractiveShumeiCaptchaCoordinator) {
     }
 
     CaptchaDialogFrame(
-        title = "Проверка Shumei",
+        title = tr("Проверка Shumei", "Shumei verification"),
         loading = loading,
         error = webError,
         onDismiss = { coordinator.onCancel() }
@@ -152,7 +152,7 @@ fun ShumeiCaptchaDialog(coordinator: InteractiveShumeiCaptchaCoordinator) {
                                 onError = { code ->
                                     Log.w("DeepSeekCaptcha", "Shumei error code=$code")
                                     loading = false
-                                    coordinator.onFailure("Ошибка капчи Shumei (код $code)")
+                                    coordinator.onFailure("${AppI18n.s("Ошибка капчи Shumei (код", "Shumei captcha error (code")} $code)")
                                 }
                             )
                         }
@@ -164,7 +164,7 @@ fun ShumeiCaptchaDialog(coordinator: InteractiveShumeiCaptchaCoordinator) {
                         ) {
                             if (request?.isForMainFrame == true) {
                                 loading = false
-                                webError = "Не удалось загрузить Shumei-капчу"
+                                webError = AppI18n.s("Не удалось загрузить Shumei-капчу", "Failed to load Shumei captcha")
                             }
                         }
                     }

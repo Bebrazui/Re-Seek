@@ -10,11 +10,11 @@ import kotlin.math.sqrt
  * и не-речевое шуршание (ZCR), защищая ASR от ложных срабатываний.
  */
 class LiveVadDetector(
-    private val preRollChunks: Int = 7,
-    private val startConfirmChunks: Int = 4, // 4 * 40ms = 160ms устойчивой речи
-    private val minValidSpeechChunks: Int = 6, // >= 240ms речи для отправки в LLM
-    private val endSilenceChunks: Int = 8, // 8 * 40ms = 320ms тишины конца фразы
-    private val bargeInConfirmChunks: Int = 6 // ~240ms уверенной речи для перебивания
+    private val preRollChunks: Int = 10, // 400ms пре-ролла, чтобы не терять первые согласные
+    private val startConfirmChunks: Int = 2, // 2 * 40ms = 80ms устойчивой речи
+    private val minValidSpeechChunks: Int = 4, // >= 160ms речи для отправки в LLM
+    private val endSilenceChunks: Int = 15, // 15 * 40ms = 600ms тишины конца фразы
+    private val bargeInConfirmChunks: Int = 5 // ~200ms уверенной речи для перебивания
 ) {
     enum class Event { NONE, SPEECH_STARTED, SPEECH_END, SPEECH_ABORTED, BARGE_IN }
 
@@ -75,7 +75,7 @@ class LiveVadDetector(
                 if (speechEnergy >= MIN_SUSTAIN_THRESHOLD) totalSpeechFrames++
                 return Event.NONE
             }
-            val bargeThreshold = max(0.14f, noiseFloor * 4.5f).coerceAtMost(0.36f)
+            val bargeThreshold = max(0.085f, noiseFloor * 3.5f).coerceAtMost(0.26f)
             if (speechEnergy >= bargeThreshold && features.spectralVoiceLike) {
                 bargeInFrames++
                 if (bargeInFrames >= bargeInConfirmChunks) {
@@ -92,15 +92,15 @@ class LiveVadDetector(
         wasAssistantSpeaking = false
 
         bargeInFrames = 0
-        val startThreshold = max(MIN_START_THRESHOLD, noiseFloor * 3.0f).coerceAtMost(0.24f)
-        val sustainThreshold = max(MIN_SUSTAIN_THRESHOLD, noiseFloor * 2.0f).coerceAtMost(0.16f)
+        val startThreshold = max(MIN_START_THRESHOLD, noiseFloor * 2.4f).coerceAtMost(0.15f)
+        val sustainThreshold = max(MIN_SUSTAIN_THRESHOLD, noiseFloor * 1.6f).coerceAtMost(0.10f)
 
         if (!inSpeech) {
             preRoll.addLast(pcm16Le)
             while (preRoll.size > preRollChunks) preRoll.removeFirst()
 
             val lowFreqRumbleOnly = features.rawRmsNorm > startThreshold &&
-                features.hpRmsNorm < features.rawRmsNorm * 0.42f
+                features.hpRmsNorm < features.rawRmsNorm * 0.36f
 
             if (speechEnergy >= startThreshold && features.spectralVoiceLike && !lowFreqRumbleOnly) {
                 speechFrames++
@@ -115,7 +115,7 @@ class LiveVadDetector(
                 speechFrames = 0
                 // Адаптируем шумовую полку только по спокойному фону, чтобы хлопки не сбивали порог.
                 if (features.hpRmsNorm < noiseFloor * 1.8f && !lowFreqRumbleOnly) {
-                    val alpha = if (features.hpRmsNorm < noiseFloor) 0.10f else 0.04f
+                    val alpha = if (features.hpRmsNorm < noiseFloor) 0.12f else 0.04f
                     noiseFloor = (noiseFloor * (1f - alpha) + features.hpRmsNorm * alpha)
                         .coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
                 }
@@ -124,8 +124,8 @@ class LiveVadDetector(
         }
 
         val voiceSustainOk = speechEnergy >= sustainThreshold &&
-            features.zcr in 0.015f..0.48f &&
-            features.crestFactor <= 8.5f
+            features.zcr in 0.008f..0.72f &&
+            features.crestFactor <= 11.0f
         if (voiceSustainOk) {
             totalSpeechFrames++
             silenceFrames = 0
@@ -145,12 +145,12 @@ class LiveVadDetector(
     }
 
     companion object {
-        private const val INITIAL_NOISE_FLOOR = 0.024f
-        private const val MIN_NOISE_FLOOR = 0.014f
-        private const val MAX_NOISE_FLOOR = 0.075f
-        private const val MIN_START_THRESHOLD = 0.062f
-        private const val MIN_SUSTAIN_THRESHOLD = 0.038f
-        private const val HPF_ALPHA = 0.934f // ~180 Hz @ 16 kHz
+        private const val INITIAL_NOISE_FLOOR = 0.012f
+        private const val MIN_NOISE_FLOOR = 0.004f
+        private const val MAX_NOISE_FLOOR = 0.055f
+        private const val MIN_START_THRESHOLD = 0.028f
+        private const val MIN_SUSTAIN_THRESHOLD = 0.018f
+        private const val HPF_ALPHA = 0.938f // ~165 Hz @ 16 kHz
 
         fun analyzePcm16Frame(pcm16Le: ByteArray): FrameFeatures {
             val samples = pcm16Le.size / 2
@@ -196,9 +196,9 @@ class LiveVadDetector(
             val zcr = zeroCrossings.toFloat() / count
             val crestFactor = if (hpRms > 1e-5f) hpPeak / hpRms else 0f
 
-            val bandRatioOk = hpRms >= rawRms * 0.48f
-            val zcrOk = zcr in 0.022f..0.44f
-            val crestOk = crestFactor <= 6.8f
+            val bandRatioOk = hpRms >= rawRms * 0.36f
+            val zcrOk = zcr in 0.010f..0.52f
+            val crestOk = crestFactor <= 9.5f
             val spectralVoiceLike = bandRatioOk && zcrOk && crestOk
 
             return FrameFeatures(

@@ -1,5 +1,6 @@
 package com.example.deepseekclient.ui
 
+import com.example.deepseekclient.data.ChatBlockType
 import com.example.deepseekclient.data.ChatHistoryMessage
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -12,7 +13,7 @@ class ChatHistoryMapperTest {
                 messageId = 1,
                 parentId = null,
                 role = "USER",
-                content = "[СИСТЕМНАЯ СРЕДА: МОБИЛЬНЫЙ АГЕНТ]\n...\n\n[Запрос пользователя]\nпокажи файлы в /sdcard",
+                content = "[ALPINE LINUX PROOT]\n...\n\n[Запрос пользователя]\nпокажи файлы в /sdcard",
                 thinking = "",
                 searchSummary = "",
                 status = "FINISHED",
@@ -32,7 +33,7 @@ class ChatHistoryMapperTest {
                 messageId = 3,
                 parentId = 2,
                 role = "USER",
-                content = "[шаг 2/12]\n[TOOL OUTPUT]\nTOOL=shell STATUS=OK\nDownload\nPictures",
+                content = "[шаг 2/48 · контекст 1420 т (1%) · 3.4с]\n[TOOL OUTPUT]\nTOOL=shell STATUS=OK\nDownload\nPictures",
                 thinking = "",
                 searchSummary = "",
                 status = "FINISHED",
@@ -51,19 +52,27 @@ class ChatHistoryMapperTest {
         )
 
         val mapped = ChatHistoryMapper.toUiMessages(raw)
-        assertEquals(3, mapped.size)
+        assertEquals(2, mapped.size)
         assertEquals(true, mapped[0].fromUser)
         assertEquals("покажи файлы в /sdcard", mapped[0].text)
 
-        assertEquals(false, mapped[1].fromUser)
-        assertEquals("Проверяю.", mapped[1].text)
-        assertEquals(1, mapped[1].toolEvents.size)
-        assertEquals("ls /sdcard", mapped[1].toolEvents[0].title)
-        assertEquals("Готово", mapped[1].toolEvents[0].summary)
-        assertEquals("Download\nPictures", mapped[1].toolEvents[0].detail)
-
-        assertEquals(false, mapped[2].fromUser)
-        assertEquals("В `/sdcard` есть папки Download и Pictures.", mapped[2].text)
+        val assistant = mapped[1]
+        assertEquals(false, assistant.fromUser)
+        assertEquals(
+            "Проверяю.\n\nВ `/sdcard` есть папки Download и Pictures.",
+            assistant.text
+        )
+        assertEquals(4, assistant.messageId)
+        assertEquals(2, assistant.regenerateMessageId)
+        assertEquals(1, assistant.parentId)
+        assertEquals(1, assistant.toolEvents.size)
+        assertEquals("ls /sdcard", assistant.toolEvents[0].title)
+        assertEquals("Готово", assistant.toolEvents[0].summary)
+        assertEquals("Download\nPictures", assistant.toolEvents[0].detail)
+        assertEquals(
+            listOf(ChatBlockType.RESPONSE, ChatBlockType.TOOL, ChatBlockType.RESPONSE),
+            assistant.blocks.map { it.type }
+        )
     }
 
     @Test
@@ -135,6 +144,92 @@ class ChatHistoryMapperTest {
         assertEquals(2, mapped.size)
         assertEquals("Hello", mapped[0].text)
         assertEquals("Привет ещё раз", mapped[1].text)
+    }
+
+    @Test
+    fun mergesConsecutiveToolOnlyStepsIntoUnifiedTimelineWithSvgIcons() {
+        val weatherSvg = "<svg viewBox=\"0 0 16 16\"><path d=\"M2 8h12\"/></svg>"
+        val raw = listOf(
+            ChatHistoryMessage(
+                messageId = 20,
+                parentId = null,
+                role = "USER",
+                content = "[Запрос пользователя]\nПогода в Москве?",
+                thinking = "",
+                searchSummary = "",
+                status = "FINISHED",
+                feedback = null
+            ),
+            ChatHistoryMessage(
+                messageId = 21,
+                parentId = 20,
+                role = "ASSISTANT",
+                content = "```json:tool\n{\"tool\":\"open_meteo.geocode\",\"name\":\"Moscow\"}\n```",
+                thinking = "Найду координаты Москвы.",
+                searchSummary = "",
+                status = "FINISHED",
+                feedback = null
+            ),
+            ChatHistoryMessage(
+                messageId = 22,
+                parentId = 21,
+                role = "USER",
+                content = "[шаг 2/12]\n[TOOL OUTPUT]\nTOOL=open_meteo.geocode STATUS=OK\nlat=55.75, lon=37.61",
+                thinking = "",
+                searchSummary = "",
+                status = "FINISHED",
+                feedback = null
+            ),
+            ChatHistoryMessage(
+                messageId = 23,
+                parentId = 22,
+                role = "ASSISTANT",
+                content = "```json:tool\n{\"tool\":\"open_meteo.forecast\",\"lat\":55.75,\"lon\":37.61}\n```",
+                thinking = "Теперь запрошу прогноз.",
+                searchSummary = "",
+                status = "FINISHED",
+                feedback = null
+            ),
+            ChatHistoryMessage(
+                messageId = 24,
+                parentId = 23,
+                role = "USER",
+                content = "[шаг 3/12]\n[TOOL OUTPUT]\nTOOL=open_meteo.forecast STATUS=OK\ntemp=+12C",
+                thinking = "",
+                searchSummary = "",
+                status = "FINISHED",
+                feedback = null
+            ),
+            ChatHistoryMessage(
+                messageId = 25,
+                parentId = 24,
+                role = "ASSISTANT",
+                content = "В Москве сейчас +12°C.",
+                thinking = "",
+                searchSummary = "",
+                status = "FINISHED",
+                feedback = null
+            )
+        )
+
+        val mapped = ChatHistoryMapper.toUiMessages(raw) { tool ->
+            if (tool.startsWith("open_meteo.")) weatherSvg else null
+        }
+        assertEquals(2, mapped.size)
+        val assistant = mapped[1]
+        assertEquals("В Москве сейчас +12°C.", assistant.text)
+        assertEquals(2, assistant.toolEvents.size)
+        assertEquals(weatherSvg, assistant.toolEvents[0].iconSvg)
+        assertEquals(
+            listOf(
+                ChatBlockType.THINK,
+                ChatBlockType.TOOL,
+                ChatBlockType.THINK,
+                ChatBlockType.TOOL,
+                ChatBlockType.RESPONSE
+            ),
+            assistant.blocks.map { it.type }
+        )
     }
 
     @Test

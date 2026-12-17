@@ -78,7 +78,7 @@ class InteractiveHCaptchaCoordinator(
     }
 
     internal fun onCancel() {
-        pending?.completeExceptionally(AuthPrerequisiteMissing("Проверка hCaptcha отменена"))
+        pending?.completeExceptionally(AuthPrerequisiteMissing(AppI18n.s("Проверка hCaptcha отменена", "hCaptcha verification cancelled")))
         isVisible = false
     }
 
@@ -157,7 +157,7 @@ internal fun CaptchaDialogFrame(
                         color = colors.onSurface
                     )
                     TextButton(onClick = onDismiss) {
-                        Text("Отмена")
+                        Text(tr("Отмена", "Cancel"))
                     }
                 }
                 if (loading) {
@@ -191,7 +191,7 @@ fun HCaptchaDialog(coordinator: InteractiveHCaptchaCoordinator) {
     val hostUrl = "https://$siteKey.android-sdk.hcaptcha.com"
 
     CaptchaDialogFrame(
-        title = "Проверка безопасности",
+        title = tr("Проверка безопасности", "Security check"),
         loading = loading,
         error = webError,
         onDismiss = { coordinator.onCancel() }
@@ -231,7 +231,10 @@ fun HCaptchaDialog(coordinator: InteractiveHCaptchaCoordinator) {
                             )
                             if (request?.isForMainFrame == true) {
                                 loading = false
-                                webError = "Не удалось загрузить виджет проверки (${error?.description ?: "сеть"})"
+                                webError = AppI18n.s(
+                                    "Не удалось загрузить виджет проверки (${error?.description ?: "сеть"})",
+                                    "Failed to load verification widget (${error?.description ?: "network"})"
+                                )
                             }
                         }
                     }
@@ -253,7 +256,9 @@ fun HCaptchaDialog(coordinator: InteractiveHCaptchaCoordinator) {
                             if (code == 30) {
                                 coordinator.onCancel()
                             } else {
-                                coordinator.onFailure("Ошибка проверки hCaptcha (код $code)")
+                                coordinator.onFailure(
+                                    AppI18n.s("Ошибка проверки hCaptcha (код $code)", "hCaptcha error (code $code)")
+                                )
                             }
                         }
                     )

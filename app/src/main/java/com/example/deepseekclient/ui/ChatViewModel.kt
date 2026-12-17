@@ -35,11 +35,12 @@ import com.example.deepseekclient.data.LiveMicrophoneCapture
 import com.example.deepseekclient.data.LiveVadDetector
 import com.example.deepseekclient.data.MemoryFact
 import com.example.deepseekclient.data.MemoryWorkspaceSnapshot
-import com.example.deepseekclient.data.MessageFeedbackPayload
 import com.example.deepseekclient.data.StreamingPcmAudioPlayer
 import com.example.deepseekclient.data.TokenUsageStats
 import com.example.deepseekclient.data.Workspace
+import com.example.deepseekclient.data.connectors.ConnectorImportSupport
 import com.example.deepseekclient.data.connectors.ConnectorManifest
+import com.example.deepseekclient.data.connectors.PendingConnectorImport
 import com.example.deepseekclient.data.sanitizeWorkspaceDirName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -119,6 +120,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     var connectorBusyId by mutableStateOf<String?>(null)
         private set
     private var connectorToolNames by mutableStateOf<Set<String>>(emptySet())
+    var bundledConnectorIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var pendingConnectorImport by mutableStateOf<PendingConnectorImport?>(null)
+        private set
+    var connectorImportBusy by mutableStateOf(false)
+        private set
+    var connectorImportError by mutableStateOf<String?>(null)
+        private set
 
     var account by mutableStateOf<DeepSeekAccountState?>(authRepo.currentSession())
         private set
@@ -126,6 +135,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         private set
     var uiScale by mutableFloatStateOf(container.uiPrefs.uiScale())
         private set
+    var appLanguage by mutableStateOf(container.uiPrefs.appLanguage())
+        private set
+    val isEnglishUi: Boolean
+        get() = AppI18n.resolveIsEnglish(appLanguage)
     var showSplash by mutableStateOf(true)
         private set
 
@@ -200,8 +213,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         private set
     var liveState by mutableStateOf(LiveVoiceUiState())
         private set
+    var speakingMessageId by mutableStateOf<Int?>(null)
+        private set
 
     private var activeJob: Job? = null
+    private var speakJob: Job? = null
     private var liveMicJob: Job? = null
     private var liveTurnJob: Job? = null
     private var activeAsrSession: AsrStreamSession? = null
@@ -228,6 +244,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var sessionPrefetchDeferred: CompletableDeferred<ChatSession?>? = null
 
     init {
+        AppI18n.isEnglish = isEnglishUi
         refreshConnectors()
         viewModelScope.launch {
             runCatching { container.hifClient.refreshIfExpired() }
@@ -294,13 +311,122 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun refreshConnectors() {
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) { connectorRepo.loadAll() }
+            val bundled = withContext(Dispatchers.IO) { connectorRepo.bundledIds() }
             val enabled = withContext(Dispatchers.IO) { connectorRepo.enabledIds() }
             val connected = withContext(Dispatchers.IO) { connectorRuntime.connectedIds(loaded) }
             val toolNames = withContext(Dispatchers.IO) { connectorRepo.executableToolNames() }
             connectors = loaded
+            bundledConnectorIds = bundled
             enabledConnectorIds = enabled
             connectedConnectorIds = connected
             connectorToolNames = toolNames
+        }
+    }
+
+    fun prepareConnectorImportFromUrl(rawUrl: String) {
+        val clean = rawUrl.trim()
+        if (clean.isEmpty() || connectorImportBusy) return
+        connectorImportBusy = true
+        connectorImportError = null
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val pack = ConnectorImportSupport.fetchFromHttpsUrl(clean)
+                    val bundled = connectorRepo.bundledIds()
+                    if (pack.manifest.id in bundled) {
+                        error("Нельзя перезаписать встроенный коннектор «${pack.manifest.id}»")
+                    }
+                    val existing = connectorRepo.cachedAll().ifEmpty { connectorRepo.loadAll() }
+                    PendingConnectorImport(
+                        pack = pack,
+                        willReplaceExisting = existing.any { it.id == pack.manifest.id }
+                    )
+                }
+            }.onSuccess { pending ->
+                pendingConnectorImport = pending
+            }.onFailure { err ->
+                connectorImportError = err.message ?: AppI18n.s(
+                    "Не удалось загрузить коннектор",
+                    "Failed to load connector"
+                )
+            }
+            connectorImportBusy = false
+        }
+    }
+
+    fun prepareConnectorImportFromZip(bytes: ByteArray, sourceLabel: String) {
+        if (connectorImportBusy) return
+        connectorImportBusy = true
+        connectorImportError = null
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val pack = ConnectorImportSupport.parseZipBytes(bytes, sourceLabel)
+                    val bundled = connectorRepo.bundledIds()
+                    if (pack.manifest.id in bundled) {
+                        error("Нельзя перезаписать встроенный коннектор «${pack.manifest.id}»")
+                    }
+                    val existing = connectorRepo.cachedAll().ifEmpty { connectorRepo.loadAll() }
+                    PendingConnectorImport(
+                        pack = pack,
+                        willReplaceExisting = existing.any { it.id == pack.manifest.id }
+                    )
+                }
+            }.onSuccess { pending ->
+                pendingConnectorImport = pending
+            }.onFailure { err ->
+                connectorImportError = err.message ?: AppI18n.s(
+                    "Не удалось прочитать ZIP коннектора",
+                    "Failed to read connector ZIP"
+                )
+            }
+            connectorImportBusy = false
+        }
+    }
+
+    fun confirmConnectorImport() {
+        val pending = pendingConnectorImport ?: return
+        connectorImportBusy = true
+        connectorImportError = null
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val installed = connectorRepo.installImportedPack(pending.pack)
+                    if (!installed.auth.requiresToken) {
+                        connectorRepo.setEnabled(installed.id, true)
+                    }
+                }
+            }.onSuccess {
+                pendingConnectorImport = null
+                refreshConnectors()
+                agentDirectiveSent = false
+                connectorsDirectiveSent = false
+            }.onFailure { err ->
+                connectorImportError = err.message ?: AppI18n.s(
+                    "Не удалось установить коннектор",
+                    "Failed to install connector"
+                )
+            }
+            connectorImportBusy = false
+        }
+    }
+
+    fun dismissConnectorImport() {
+        pendingConnectorImport = null
+        connectorImportError = null
+    }
+
+    fun removeCustomConnector(id: String) {
+        connectorBusyId = id
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                connectorSecrets.remove(id)
+                connectorRepo.removeCustomPack(id)
+            }
+            refreshConnectors()
+            connectorBusyId = null
+            agentDirectiveSent = false
+            connectorsDirectiveSent = false
         }
     }
 
@@ -429,6 +555,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         container.uiPrefs.setDarkTheme(next)
     }
 
+    fun selectAppLanguage(lang: AppLanguage) {
+        appLanguage = lang
+        AppI18n.isEnglish = isEnglishUi
+        container.uiPrefs.setAppLanguage(lang)
+    }
+
     fun saveSettings(
         autoApprove: Boolean,
         timeoutSec: Int,
@@ -438,7 +570,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         photoMode: String,
         fileMode: String,
         pickers: List<CustomPickerConfig>,
-        uiScale: Float
+        uiScale: Float,
+        appLanguage: AppLanguage = this.appLanguage
     ) {
         val clampedTimeout = timeoutSec.coerceIn(5, 600)
         val clampedScale = uiScale.coerceIn(0.80f, 1.25f)
@@ -452,6 +585,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         filePickerMode = fileMode
         customPickers = pickers
         this.uiScale = clampedScale
+        this.appLanguage = appLanguage
+        AppI18n.isEnglish = isEnglishUi
         container.uiPrefs.setAgentAutoApprove(autoApprove)
         container.uiPrefs.setAgentTimeoutSec(clampedTimeout)
         container.uiPrefs.setResponseLanguage(cleanLang)
@@ -460,6 +595,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         container.uiPrefs.setFilePickerMode(fileMode)
         container.uiPrefs.setCustomPickers(pickers)
         container.uiPrefs.setUiScale(clampedScale)
+        container.uiPrefs.setAppLanguage(appLanguage)
         if (memorySnapshot.autoMemoryEnabled != autoMemory) {
             syncMemorySnapshot(memoryStore.setAutoMemoryEnabled(autoMemory))
             agentDirectiveSent = false
@@ -507,13 +643,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 val staged = stageAttachmentForAgent(name) { target ->
                     appContext.contentResolver.openInputStream(uri)?.use { input ->
                         target.outputStream().use { output -> input.copyTo(output, 32 * 1024) }
-                    } ?: throw IllegalStateException("Не удалось открыть $name")
+                    } ?: throw IllegalStateException(AppI18n.s("Не удалось открыть $name", "Failed to open $name"))
                 }
                 attachments += ChatAttachment(
                     localId = localId,
                     name = name,
                     isImage = isImg,
-                    statusText = "Загрузка…",
+                    statusText = AppI18n.s("Загрузка…", "Uploading…"),
                     uploading = true,
                     preview = thumb,
                     alpinePath = staged?.alpinePath
@@ -527,7 +663,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         it.copy(
                             name = dto.fileName.ifBlank { it.name },
                             isImage = dto.isImage || it.isImage,
-                            statusText = "Готово",
+                            statusText = AppI18n.s("Готово", "Ready"),
                             serverId = dto.id,
                             uploading = false,
                             error = null
@@ -536,12 +672,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 }.onFailure { e ->
                     updateAttachment(localId) {
                         it.copy(
-                            statusText = "Ошибка",
+                            statusText = AppI18n.s("Ошибка", "Error"),
                             uploading = false,
-                            error = e.message ?: "Ошибка загрузки"
+                            error = e.message ?: AppI18n.s("Ошибка загрузки", "Upload error")
                         )
                     }
-                    errorText = e.message ?: "Не удалось загрузить $name"
+                    errorText = e.message ?: AppI18n.s("Не удалось загрузить $name", "Failed to upload $name")
                 }
             }
         }
@@ -556,7 +692,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 localId = localId,
                 name = file.name,
                 isImage = isImg,
-                statusText = "Загрузка…",
+                statusText = AppI18n.s("Загрузка…", "Uploading…"),
                 uploading = true
             )
             viewModelScope.launch {
@@ -579,7 +715,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         it.copy(
                             name = dto.fileName.ifBlank { it.name },
                             isImage = dto.isImage || it.isImage,
-                            statusText = "Готово",
+                            statusText = AppI18n.s("Готово", "Ready"),
                             serverId = dto.id,
                             uploading = false,
                             error = null
@@ -588,12 +724,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 }.onFailure { e ->
                     updateAttachment(localId) {
                         it.copy(
-                            statusText = "Ошибка",
+                            statusText = AppI18n.s("Ошибка", "Error"),
                             uploading = false,
-                            error = e.message ?: "Ошибка загрузки"
+                            error = e.message ?: AppI18n.s("Ошибка загрузки", "Upload error")
                         )
                     }
-                    errorText = e.message ?: "Не удалось загрузить ${file.name}"
+                    errorText = e.message ?: AppI18n.s("Не удалось загрузить ${file.name}", "Failed to upload ${file.name}")
                 }
             }
         }
@@ -608,7 +744,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             localId = localId,
             name = safeName,
             isImage = false,
-            statusText = "Загрузка…",
+            statusText = AppI18n.s("Загрузка…", "Uploading…"),
             uploading = true
         )
         viewModelScope.launch {
@@ -627,7 +763,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 updateAttachment(localId) {
                     it.copy(
                         name = dto.fileName.ifBlank { safeName },
-                        statusText = "Готово",
+                        statusText = AppI18n.s("Готово", "Ready"),
                         serverId = dto.id,
                         uploading = false,
                         error = null
@@ -636,12 +772,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             } catch (e: Exception) {
                 updateAttachment(localId) {
                     it.copy(
-                        statusText = "Ошибка",
+                        statusText = AppI18n.s("Ошибка", "Error"),
                         uploading = false,
-                        error = e.message ?: "Ошибка загрузки"
+                        error = e.message ?: AppI18n.s("Ошибка загрузки", "Upload error")
                     )
                 }
-                errorText = e.message ?: "Не удалось загрузить текст"
+                errorText = e.message ?: AppI18n.s("Не удалось загрузить текст", "Failed to upload text")
             } finally {
                 if (staged == null) uploadFile.delete()
             }
@@ -753,7 +889,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     alpineReady = true
                 }
                 .onFailure { e ->
-                    errorText = e.message ?: "Не удалось развернуть Alpine proot"
+                    errorText = e.message ?: AppI18n.s("Не удалось развернуть Alpine proot", "Failed to extract Alpine proot")
                 }
             alpineBusy = false
         }
@@ -792,7 +928,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 sessionsHasMore = page.hasMore
                 sessionsLoadedOnce = true
             } catch (e: Exception) {
-                sessionsError = e.message ?: "Не удалось получить список диалогов"
+                sessionsError = e.message ?: AppI18n.s("Не удалось получить список диалогов", "Failed to load chat list")
             } finally {
                 loadingSessions = false
             }
@@ -812,7 +948,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     if (session?.id == item.id) startNewChat()
                 }
             }.onFailure { e ->
-                sessionsError = e.message ?: "Ошибка удаления"
+                sessionsError = e.message ?: AppI18n.s("Ошибка удаления", "Delete failed")
             }
         }
     }
@@ -829,13 +965,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     startNewChat()
                 }
             }.onFailure { e ->
-                errorText = e.message ?: "Ошибка очистки"
+                errorText = e.message ?: AppI18n.s("Ошибка очистки", "Clear failed")
             }
         }
     }
 
     fun startNewChat() {
         activeJob?.cancel()
+        stopMessageSpeech()
         stopUsageTicker()
         session = null
         messages.clear()
@@ -920,6 +1057,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val id = sessionId.trim()
         if (id.isBlank()) return
         activeJob?.cancel()
+        stopMessageSpeech()
         stopUsageTicker()
         resetTokenTracking()
         agentDirectiveSent = false
@@ -938,7 +1076,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 val loaded = chatRepo.fetchHistory(id)
                 session = loaded.session
-                val uiMessages = ChatHistoryMapper.toUiMessages(loaded.messages)
+                val uiMessages = ChatHistoryMapper.toUiMessages(loaded.messages) { connectorRepo.iconSvgForTool(it) }
                 messages.clear()
                 messages.addAll(uiMessages)
                 indexUiMessages(loaded.session.id, uiMessages)
@@ -1064,7 +1202,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         activeJob?.cancel()
         streaming = true
         errorText = null
-        streamStageOverride = if (withShellAgent) "Подготовка Alpine…" else ""
+        streamStageOverride = if (withShellAgent) AppI18n.s("Подготовка Alpine…", "Preparing Alpine…") else ""
         interruptedAssistantIndex = null
         startUsageTicker()
 
@@ -1147,11 +1285,21 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     baseTools
                 }
 
-                var sawUntrustedOutput = false
+                var sawExternalConnectorOutput = false
+                var currentAssistantIdx = -1
+                val loopStartedMs = System.currentTimeMillis()
 
                 for (step in 0 until MAX_AGENT_STEPS) {
-                    val assistantIdx = messages.size
-                    messages.add(ChatMessage(text = "", fromUser = false))
+                    val assistantIdx = if (currentAssistantIdx >= 0) {
+                        currentAssistantIdx
+                    } else {
+                        messages.size.also { messages.add(ChatMessage(text = "", fromUser = false)) }
+                    }
+                    val existingMsg = if (currentAssistantIdx >= 0) messages[assistantIdx] else null
+                    val prefixBlocks = existingMsg?.blocks ?: emptyList()
+                    val prefixText = existingMsg?.text.orEmpty()
+                    val prefixThinking = existingMsg?.thinking.orEmpty()
+                    val prefixSearch = existingMsg?.searchSummary.orEmpty()
                     activeAssistantIndex = assistantIdx
                     activeResponseMessageId = null
                     prepareTurnTokenTracking(
@@ -1176,7 +1324,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             snapshot = snapshot,
                             userIndex = if (step == 0) firstUserIdx else null,
                             assistantIndex = assistantIdx,
-                            stripAgentMarkup = true
+                            stripAgentMarkup = true,
+                            prefixBlocks = prefixBlocks,
+                            prefixText = prefixText,
+                            prefixThinking = prefixThinking,
+                            prefixSearch = prefixSearch
                         )
                     }
                     freezeTurnElapsed()
@@ -1193,8 +1345,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
                     for (call in parsedCalls) {
                         val title = toolExecutor.describeTool(call.tool, call.args)
+                        val iconSvg = connectorRepo.iconSvgForTool(call.tool)
+                        val isExternalConnector = toolExecutor.isConnectorTool(call.tool)
                         val isMutating = toolExecutor.isMutatingTool(call.tool)
-                        val mustPromptAfterUntrusted = sawUntrustedOutput && isMutating
+                        val mustPromptAfterUntrusted = sawExternalConnectorOutput && isMutating
                         if (isMutating && (!agentAutoApprove || mustPromptAfterUntrusted)) {
                             val deferred = CompletableDeferred<ToolApprovalDecision>()
                             pendingApproval = PendingToolApproval(
@@ -1202,9 +1356,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                                 title = title,
                                 detail = toolExecutor.formatApprovalDetail(call.tool, call.args),
                                 response = deferred,
-                                allowAlways = !sawUntrustedOutput,
+                                allowAlways = !sawExternalConnectorOutput,
                                 warningText = if (mustPromptAfterUntrusted) {
-                                    "После чтения внешних данных или файлов автоодобрение отключено."
+                                    "После чтения внешних данных коннектора автоодобрение отключено."
                                 } else {
                                     null
                                 }
@@ -1213,18 +1367,24 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             pendingApproval = null
                             when (decision) {
                                 ToolApprovalDecision.ALLOW_CHAT -> {
-                                    if (!sawUntrustedOutput) agentAutoApprove = true
+                                    if (!sawExternalConnectorOutput) agentAutoApprove = true
                                 }
                                 ToolApprovalDecision.DENY -> {
-                                    eventsList += AgentToolEvent(
+                                    val deniedEvent = AgentToolEvent(
                                         tool = call.tool,
                                         title = title,
-                                        summary = "Отклонено",
+                                        summary = AppI18n.s("Отклонено", "Denied"),
                                         detail = "",
                                         ok = false,
-                                        running = false
+                                        running = false,
+                                        iconSvg = iconSvg
                                     )
-                                    messages[assistantIdx] = messages[assistantIdx].copy(toolEvents = eventsList.toList())
+                                    eventsList += deniedEvent
+                                    messages[assistantIdx] = appendToolBlock(
+                                        messages[assistantIdx],
+                                        eventsList.toList(),
+                                        deniedEvent
+                                    )
                                     outputs += "TOOL=${call.tool} STATUS=DENIED\nПользователь отклонил выполнение команды."
                                     continue
                                 }
@@ -1233,43 +1393,62 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         }
 
                         val runningIdx = eventsList.size
-                        eventsList += AgentToolEvent(
+                        val runningEvent = AgentToolEvent(
                             tool = call.tool,
                             title = title,
-                            summary = "Выполняется…",
+                            summary = AppI18n.s("Выполняется…", "Running…"),
                             detail = "",
                             ok = true,
-                            running = true
+                            running = true,
+                            iconSvg = iconSvg
                         )
-                        messages[assistantIdx] = messages[assistantIdx].copy(toolEvents = eventsList.toList())
-                        streamStageOverride = "Выполняет ${call.tool}…"
+                        eventsList += runningEvent
+                        val runningMsg = appendToolBlock(messages[assistantIdx], eventsList.toList(), runningEvent)
+                        val toolBlockIdx = runningMsg.blocks.lastIndex
+                        messages[assistantIdx] = runningMsg
+                        streamStageOverride = AppI18n.s("Выполняет ${call.tool}…", "Running ${call.tool}…")
 
                         val result = toolExecutor.execute(call.tool, call.args, defaultTimeoutSec = commandTimeoutSec)
                         if (call.tool in DeepSeekToolParser.MEMORY_TOOLS) {
                             syncMemorySnapshot(memoryStore.snapshot())
-                        } else {
-                            sawUntrustedOutput = true
+                        } else if (isExternalConnector) {
+                            sawExternalConnectorOutput = true
                         }
-                        eventsList[runningIdx] = AgentToolEvent(
+                        val doneEvent = AgentToolEvent(
                             tool = result.tool,
                             title = result.title,
                             summary = result.summary,
                             detail = result.detail,
                             ok = result.ok,
-                            running = false
+                            running = false,
+                            iconSvg = iconSvg
                         )
-                        messages[assistantIdx] = messages[assistantIdx].copy(toolEvents = eventsList.toList())
+                        eventsList[runningIdx] = doneEvent
+                        messages[assistantIdx] = updateToolBlock(
+                            messages[assistantIdx],
+                            toolBlockIdx,
+                            eventsList.toList(),
+                            doneEvent
+                        )
                         outputs += result.outputForModel
                     }
 
                     val onlyMemoryCalls = parsedCalls.all { it.tool in DeepSeekToolParser.MEMORY_TOOLS }
                     val hasVisibleAnswer = messages.getOrNull(assistantIdx)?.text?.isNotBlank() == true
                     if (outputs.isEmpty() || (onlyMemoryCalls && hasVisibleAnswer)) break
+                    currentAssistantIdx = assistantIdx
                     val nextStep = step + 2
-                    val note = if (nextStep >= MAX_AGENT_STEPS) {
-                        "[шаг $nextStep/$MAX_AGENT_STEPS — последний шаг, подведи итог для пользователя без вызова инструментов]"
+                    val elapsedSec = ((System.currentTimeMillis() - loopStartedMs) / 100L) / 10.0
+                    val ctxPct = (liveMetrics.contextFraction * 100f).toInt().coerceIn(0, 100)
+                    val meter = if (liveMetrics.totalTokens > 0L) {
+                        "шаг $nextStep/$MAX_AGENT_STEPS · контекст ${liveMetrics.totalTokens} т ($ctxPct%) · ${elapsedSec}с"
                     } else {
-                        "[шаг $nextStep/$MAX_AGENT_STEPS]"
+                        "шаг $nextStep/$MAX_AGENT_STEPS · ${elapsedSec}с"
+                    }
+                    val note = if (nextStep >= MAX_AGENT_STEPS) {
+                        "[$meter — лимит шагов, подведи итог для пользователя без вызова инструментов]"
+                    } else {
+                        "[$meter]"
                     }
                     outgoing = "$note\n[TOOL OUTPUT]\n${outputs.joinToString("\n\n")}"
                 }
@@ -1309,6 +1488,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val msgId = activeResponseMessageId
         pendingApproval?.response?.complete(ToolApprovalDecision.DENY)
         activeJob?.cancel()
+        stopMessageSpeech()
         if (activeSession != null && msgId != null) {
             viewModelScope.launch {
                 runCatching { chatRepo.stopStream(activeSession.id, msgId) }
@@ -1319,7 +1499,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun regenerateAt(index: Int) {
         val currentSession = session ?: return
         val assistantMsg = messages.getOrNull(index) ?: return
-        val msgId = assistantMsg.messageId ?: return
+        val msgId = assistantMsg.regenerateMessageId ?: assistantMsg.messageId ?: return
         while (messages.lastIndex > index) {
             messages.removeAt(messages.lastIndex)
         }
@@ -1328,6 +1508,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             thinking = "",
             searchSummary = "",
             feedback = null,
+            regenerateMessageId = null,
             toolEvents = emptyList(),
             blocks = emptyList()
         )
@@ -1392,26 +1573,57 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun sendFeedback(index: Int, type: String?) {
+    fun toggleSpeakMessage(index: Int) {
         val currentSession = session ?: return
         val msg = messages.getOrNull(index) ?: return
         val msgId = msg.messageId ?: return
-        viewModelScope.launch {
-            runCatching {
-                val ok = chatRepo.sendFeedback(
-                    MessageFeedbackPayload(
-                        chatSessionId = currentSession.id,
-                        messageId = msgId,
-                        feedbackType = type
-                    )
+        if (speakingMessageId == msgId) {
+            stopMessageSpeech()
+            return
+        }
+        stopMessageSpeech()
+        speakingMessageId = msgId
+        speakJob = viewModelScope.launch {
+            val player = StreamingPcmAudioPlayer().also {
+                it.start(this)
+                activeAudioPlayer = it
+            }
+            try {
+                val outcome = voiceRepo.streamTts(
+                    chatSessionId = currentSession.id,
+                    messageId = msgId,
+                    mode = "manual",
+                    scope = this,
+                    playedChunkSeqProvider = player::playedChunks,
+                    onAudioChunk = player::enqueue
                 )
-                if (ok && index in messages.indices) {
-                    messages[index] = messages[index].copy(feedback = type)
+                if (outcome.receivedBytes > 0L) {
+                    player.finishAndAwaitPlayback()
+                } else {
+                    player.stopImmediately()
+                    errorText = AppI18n.s(
+                        "Озвучка недоступна для этого сообщения",
+                        "Speech unavailable for this message"
+                    )
                 }
-            }.onFailure { e ->
-                errorText = e.message ?: "Не удалось отправить оценку"
+            } catch (_: CancellationException) {
+                player.stopImmediately()
+            } catch (e: Exception) {
+                player.stopImmediately()
+                errorText = e.message ?: AppI18n.s("Ошибка озвучки ответа", "Speech error")
+            } finally {
+                if (activeAudioPlayer === player) activeAudioPlayer = null
+                if (speakingMessageId == msgId) speakingMessageId = null
             }
         }
+    }
+
+    fun stopMessageSpeech() {
+        speakJob?.cancel()
+        speakJob = null
+        activeAudioPlayer?.stopImmediately()
+        activeAudioPlayer = null
+        speakingMessageId = null
     }
 
     fun currentStreamStageLabel(): String {
@@ -1419,12 +1631,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (streamStageOverride.isNotBlank()) return streamStageOverride
         val active = activeAssistantIndex?.let { messages.getOrNull(it) }
         return when {
-            active != null && active.text.isNotEmpty() -> "Пишет…"
-            active != null && active.searchSummary.isNotEmpty() -> "Ищет…"
-            active != null && active.thinking.isNotEmpty() -> "Думает…"
-            searchEnabled -> "Поиск…"
-            thinkingEnabled -> "Анализ…"
-            else -> "Обработка..."
+            active != null && active.text.isNotEmpty() -> AppI18n.s("Пишет…", "Writing…")
+            active != null && active.searchSummary.isNotEmpty() -> AppI18n.s("Ищет…", "Searching…")
+            active != null && active.thinking.isNotEmpty() -> AppI18n.s("Думает…", "Thinking…")
+            searchEnabled -> AppI18n.s("Поиск…", "Searching…")
+            thinkingEnabled -> AppI18n.s("Анализ…", "Thinking…")
+            else -> AppI18n.s("Обработка...", "Thinking...")
         }
     }
 
@@ -1513,7 +1725,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     interruptedAssistantIndex = assistantIndex
                 }
             } catch (e: Exception) {
-                errorText = e.message ?: "Ошибка при получении ответа"
+                errorText = e.message ?: AppI18n.s("Ошибка при получении ответа", "Failed to get response")
                 if (messages.getOrNull(assistantIndex)?.messageId != null) {
                     interruptedAssistantIndex = assistantIndex
                 }
@@ -1537,7 +1749,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         userIndex: Int?,
         assistantIndex: Int,
         baseText: String = "",
-        stripAgentMarkup: Boolean = false
+        stripAgentMarkup: Boolean = false,
+        prefixBlocks: List<ChatStreamBlock> = emptyList(),
+        prefixText: String = "",
+        prefixThinking: String = "",
+        prefixSearch: String = ""
     ) {
         if (assistantIndex !in messages.indices) return
         val current = messages[assistantIndex]
@@ -1549,7 +1765,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 messages[assistantIndex] = current.copy(
                     messageId = event.responseMessageId,
-                    parentId = event.requestMessageId
+                    parentId = current.parentId ?: event.requestMessageId,
+                    regenerateMessageId = current.regenerateMessageId ?: current.messageId ?: event.responseMessageId
                 )
                 session = session?.copy(currentMessageId = event.responseMessageId)
             }
@@ -1562,11 +1779,21 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 } else {
                     snapshot.responseText
                 }
-                val nextText = if (baseText.isBlank()) visible else baseText + visible
-                val nextThinking = snapshot.thinkingText.ifBlank { current.thinking }
-                val nextSearch = snapshot.searchSummary.ifBlank { current.searchSummary }
-                val nextBlocks = if (baseText.isBlank() && snapshot.blocks.isNotEmpty()) {
-                    filterStreamBlocks(snapshot.blocks, stripAgentMarkup, isStreaming = true)
+                val stepText = if (baseText.isBlank()) visible else baseText + visible
+                val nextText = if (baseText.isBlank()) mergeSectionText(prefixText, stepText) else stepText
+                val nextThinking = mergeSectionText(prefixThinking, snapshot.thinkingText).ifBlank { current.thinking }
+                val nextSearch = mergeSectionText(prefixSearch, snapshot.searchSummary).ifBlank { current.searchSummary }
+                val nextBlocks = if (baseText.isBlank()) {
+                    val stepBlocks = if (snapshot.blocks.isNotEmpty()) {
+                        filterStreamBlocks(snapshot.blocks, stripAgentMarkup, isStreaming = true)
+                    } else {
+                        emptyList()
+                    }
+                    if (prefixBlocks.isNotEmpty() || stepBlocks.isNotEmpty()) {
+                        prefixBlocks + stepBlocks
+                    } else {
+                        current.blocks
+                    }
                 } else {
                     current.blocks
                 }
@@ -1607,18 +1834,35 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 freezeTurnElapsed()
                 val activeMsg = messages.getOrNull(assistantIndex)
                 if (activeMsg != null) {
-                    val finalText = if (stripAgentMarkup) {
+                    val finalText = if (baseText.isBlank()) {
+                        if (snapshot.responseText.isNotEmpty() || prefixText.isNotEmpty()) {
+                            val rawStepText = if (stripAgentMarkup) {
+                                DeepSeekToolParser.stripMarkup(snapshot.responseText, isStreaming = false)
+                            } else {
+                                snapshot.responseText
+                            }
+                            mergeSectionText(prefixText, rawStepText)
+                        } else if (stripAgentMarkup) {
+                            DeepSeekToolParser.stripMarkup(activeMsg.text, isStreaming = false)
+                        } else {
+                            activeMsg.text
+                        }
+                    } else if (stripAgentMarkup) {
                         DeepSeekToolParser.stripMarkup(activeMsg.text, isStreaming = false)
                     } else {
                         activeMsg.text
                     }
-                    val sourceBlocks = if (baseText.isBlank() && snapshot.blocks.isNotEmpty()) {
-                        snapshot.blocks
-                    } else {
-                        activeMsg.blocks
-                    }
-                    val finalBlocks = if (baseText.isBlank() && sourceBlocks.isNotEmpty()) {
-                        filterStreamBlocks(sourceBlocks, stripAgentMarkup, isStreaming = false)
+                    val finalBlocks = if (baseText.isBlank()) {
+                        val stepBlocks = if (snapshot.blocks.isNotEmpty()) {
+                            filterStreamBlocks(snapshot.blocks, stripAgentMarkup, isStreaming = false)
+                        } else {
+                            emptyList()
+                        }
+                        if (prefixBlocks.isNotEmpty() || stepBlocks.isNotEmpty()) {
+                            prefixBlocks + stepBlocks
+                        } else {
+                            activeMsg.blocks
+                        }
                     } else {
                         activeMsg.blocks
                     }
@@ -1657,6 +1901,36 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         } else {
             block
         }
+    }
+
+    private fun mergeSectionText(prefix: String, stepText: String): String = when {
+        prefix.isBlank() -> stepText
+        stepText.isBlank() -> prefix
+        else -> "$prefix\n\n$stepText"
+    }
+
+    private fun appendToolBlock(
+        msg: ChatMessage,
+        events: List<AgentToolEvent>,
+        event: AgentToolEvent
+    ): ChatMessage = msg.copy(
+        toolEvents = events,
+        blocks = msg.blocks + ChatStreamBlock(ChatBlockType.TOOL, "", toolEvent = event)
+    )
+
+    private fun updateToolBlock(
+        msg: ChatMessage,
+        blockIndex: Int,
+        events: List<AgentToolEvent>,
+        event: AgentToolEvent
+    ): ChatMessage {
+        val nextBlocks = msg.blocks.toMutableList()
+        if (blockIndex in nextBlocks.indices) {
+            nextBlocks[blockIndex] = ChatStreamBlock(ChatBlockType.TOOL, "", toolEvent = event)
+        } else {
+            nextBlocks += ChatStreamBlock(ChatBlockType.TOOL, "", toolEvent = event)
+        }
+        return msg.copy(toolEvents = events, blocks = nextBlocks)
     }
 
     private fun startUsageTicker() {
@@ -1796,6 +2070,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun startLiveMode() {
         if (liveState.active) return
         activeJob?.cancel()
+        stopMessageSpeech()
         stopUsageTicker()
         streaming = false
         liveDirectiveSent = false
@@ -1924,7 +2199,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             } catch (e: Exception) {
                 liveState = liveState.copy(
                     phase = LiveVoicePhase.ERROR,
-                    errorText = e.message ?: "Ошибка доступа к микрофону"
+                    errorText = e.message ?: AppI18n.s("Ошибка доступа к микрофону", "Microphone access error")
                 )
             }
         }
@@ -1946,7 +2221,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             },
             onFailure = { err ->
                 if (liveState.active && !liveTurnRunning.get()) {
-                    liveState = liveState.copy(errorText = err.message ?: "Сбой распознавания речи")
+                    liveState = liveState.copy(
+                        errorText = err.message ?: AppI18n.s("Сбой распознавания речи", "Speech recognition error")
+                    )
                 }
             }
         )
@@ -1987,7 +2264,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 if (liveState.active) {
                     liveState = liveState.copy(
                         phase = LiveVoicePhase.ERROR,
-                        errorText = e.message ?: "Ошибка голосового запроса"
+                        errorText = e.message ?: AppI18n.s("Ошибка голосового запроса", "Voice request error")
                     )
                 }
             } finally {
@@ -2242,13 +2519,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     override fun onCleared() {
         super.onCleared()
+        stopMessageSpeech()
         stopLiveMode()
     }
 
     companion object {
         private const val DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000f
         private const val DEFAULT_CHARS_PER_TOKEN = 3.0f
-        private const val MAX_AGENT_STEPS = 12
+        private const val MAX_AGENT_STEPS = 48
         private const val SESSION_PREFETCH_TTL_MS = 10 * 60 * 1000L
 
         fun factory(container: AppContainer): ViewModelProvider.Factory =

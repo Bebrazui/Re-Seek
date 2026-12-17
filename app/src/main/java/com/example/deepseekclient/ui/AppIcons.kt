@@ -589,6 +589,22 @@ object AppIcons {
         }
     }
 
+    val VolumeUp: ImageVector by lazy {
+        stroke16("VolumeUp", strokeWidth = 1.35f) {
+            moveTo(2.5f, 6.2f)
+            horizontalLineTo(5.2f)
+            lineTo(8.5f, 3.4f)
+            verticalLineTo(12.6f)
+            lineTo(5.2f, 9.8f)
+            horizontalLineTo(2.5f)
+            close()
+            moveTo(10.8f, 5.6f)
+            curveTo(11.9f, 6.8f, 11.9f, 9.2f, 10.8f, 10.4f)
+            moveTo(12.7f, 3.8f)
+            curveTo(14.4f, 6f, 14.4f, 10f, 12.7f, 12.2f)
+        }
+    }
+
     private fun stroke16(
         name: String,
         strokeWidth: Float = 1.5f,

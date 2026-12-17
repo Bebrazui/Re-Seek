@@ -44,6 +44,7 @@ object MemoryFactPolicy {
         "```",
         "<|dsml|",
         "[системная",
+        "[alpine linux",
         "[tool output]",
         "[автопамять",
         "[долговременная память",

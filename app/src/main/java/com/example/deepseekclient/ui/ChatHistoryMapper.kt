@@ -3,6 +3,7 @@ package com.example.deepseekclient.ui
 import com.example.deepseekclient.data.AgentToolEvent
 import com.example.deepseekclient.data.ChatBlockType
 import com.example.deepseekclient.data.ChatHistoryMessage
+import com.example.deepseekclient.data.ChatStreamBlock
 import com.example.deepseekclient.data.DeepSeekToolParser
 
 private val USER_REQUEST_MARKERS = listOf(
@@ -11,6 +12,7 @@ private val USER_REQUEST_MARKERS = listOf(
 )
 private val DIRECTIVE_PREFIXES = listOf(
     "[СИСТЕМНАЯ СРЕДА:",
+    "[ALPINE LINUX PROOT]",
     "[КОННЕКТОРЫ]",
     "[РАБОЧЕЕ ПРОСТРАНСТВО:",
     "[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ]",
@@ -22,8 +24,12 @@ private const val TOOL_OUTPUT_MARKER = "[TOOL OUTPUT]\n"
 
 /** Converts raw server chat history into clean UI messages, hiding synthetic [TOOL OUTPUT] turns. */
 object ChatHistoryMapper {
-    fun toUiMessages(raw: List<ChatHistoryMessage>): List<ChatMessage> {
+    fun toUiMessages(
+        raw: List<ChatHistoryMessage>,
+        iconSvgForTool: (String) -> String? = { null }
+    ): List<ChatMessage> {
         val result = ArrayList<ChatMessage>(raw.size)
+        var pendingToolTurnMerge = false
 
         for (item in raw) {
             val isUser = item.role.equals("USER", ignoreCase = true)
@@ -34,11 +40,17 @@ object ChatHistoryMapper {
                     if (lastIdx >= 0) {
                         val prev = result[lastIdx]
                         val updatedEvents = mergeEventsWithOutputs(prev.toolEvents, parsedOutputs)
-                        result[lastIdx] = prev.copy(toolEvents = updatedEvents)
+                        val updatedBlocks = syncToolBlocksWithEvents(prev.blocks, updatedEvents)
+                        result[lastIdx] = prev.copy(
+                            toolEvents = updatedEvents,
+                            blocks = updatedBlocks
+                        )
+                        pendingToolTurnMerge = true
                     }
                     continue
                 }
 
+                pendingToolTurnMerge = false
                 val cleanedUserText = stripAgentDirective(item.content)
                 result += ChatMessage(
                     text = cleanedUserText,
@@ -49,20 +61,33 @@ object ChatHistoryMapper {
             } else {
                 val calls = DeepSeekToolParser.extractToolCalls(
                     raw = item.content,
-                    allowedTools = DeepSeekToolParser.ALLOWED_TOOLS + DeepSeekToolParser.MEMORY_TOOLS,
+                    allowedTools = DeepSeekToolParser.ALLOWED_TOOLS +
+                        DeepSeekToolParser.MEMORY_TOOLS +
+                        LEGACY_FILE_TOOLS,
                     allowDottedTools = true
                 )
                 val placeholderEvents = calls.map { call ->
                     AgentToolEvent(
                         tool = call.tool,
                         title = describeCall(call.tool, call.args),
-                        summary = "Выполнено",
+                        summary = AppI18n.s("Выполнено", "Done"),
                         detail = "",
                         ok = true,
-                        running = false
+                        running = false,
+                        iconSvg = iconSvgForTool(call.tool)
                     )
                 }
-                val cleanedBlocks = item.blocks.mapNotNull { block ->
+                val cleanedText = DeepSeekToolParser.stripMarkup(item.content, isStreaming = false)
+                val baseBlocks = if (item.blocks.isNotEmpty()) {
+                    item.blocks
+                } else {
+                    buildList {
+                        if (item.thinking.isNotBlank()) add(ChatStreamBlock(ChatBlockType.THINK, item.thinking))
+                        if (item.searchSummary.isNotBlank()) add(ChatStreamBlock(ChatBlockType.SEARCH, item.searchSummary))
+                        if (cleanedText.isNotBlank()) add(ChatStreamBlock(ChatBlockType.RESPONSE, cleanedText))
+                    }
+                }
+                val cleanedContentBlocks = baseBlocks.mapNotNull { block ->
                     if (block.type == ChatBlockType.RESPONSE) {
                         val stripped = DeepSeekToolParser.stripMarkup(block.text, isStreaming = false)
                         if (stripped.isBlank()) null else block.copy(text = stripped)
@@ -70,21 +95,80 @@ object ChatHistoryMapper {
                         block
                     }
                 }
-                result += ChatMessage(
-                    text = DeepSeekToolParser.stripMarkup(item.content, isStreaming = false),
-                    fromUser = false,
-                    thinking = item.thinking,
-                    searchSummary = item.searchSummary,
-                    messageId = item.messageId,
-                    parentId = item.parentId,
-                    feedback = item.feedback,
-                    status = item.status,
-                    toolEvents = placeholderEvents,
-                    blocks = cleanedBlocks
-                )
+                val toolBlocks = placeholderEvents.map { ev ->
+                    ChatStreamBlock(type = ChatBlockType.TOOL, text = "", toolEvent = ev)
+                }
+                val stepBlocks = cleanedContentBlocks + toolBlocks
+
+                val prevIdx = if (pendingToolTurnMerge) result.lastIndex else -1
+                pendingToolTurnMerge = false
+                if (prevIdx >= 0 && !result[prevIdx].fromUser) {
+                    val prev = result[prevIdx]
+                    val combinedText = listOf(prev.text, cleanedText).filter { it.isNotBlank() }.joinToString("\n\n")
+                    val combinedThinking = listOf(prev.thinking, item.thinking).filter { it.isNotBlank() }.joinToString("\n\n")
+                    val combinedSearch = listOf(prev.searchSummary, item.searchSummary).filter { it.isNotBlank() }.joinToString("\n\n")
+                    result[prevIdx] = prev.copy(
+                        text = combinedText,
+                        thinking = combinedThinking,
+                        searchSummary = combinedSearch,
+                        messageId = item.messageId,
+                        regenerateMessageId = prev.regenerateMessageId ?: prev.messageId,
+                        feedback = item.feedback ?: prev.feedback,
+                        status = item.status,
+                        toolEvents = prev.toolEvents + placeholderEvents,
+                        blocks = prev.blocks + stepBlocks
+                    )
+                } else {
+                    result += ChatMessage(
+                        text = cleanedText,
+                        fromUser = false,
+                        thinking = item.thinking,
+                        searchSummary = item.searchSummary,
+                        messageId = item.messageId,
+                        parentId = item.parentId,
+                        feedback = item.feedback,
+                        status = item.status,
+                        toolEvents = placeholderEvents,
+                        blocks = stepBlocks
+                    )
+                }
             }
         }
         return result
+    }
+
+    private fun insertToolBlocksBeforeResponse(
+        blocks: List<ChatStreamBlock>,
+        toolBlocks: List<ChatStreamBlock>
+    ): List<ChatStreamBlock> {
+        if (toolBlocks.isEmpty()) return blocks
+        val firstRespIdx = blocks.indexOfFirst { it.type == ChatBlockType.RESPONSE }
+        return if (firstRespIdx < 0) {
+            blocks + toolBlocks
+        } else {
+            blocks.subList(0, firstRespIdx) + toolBlocks + blocks.subList(firstRespIdx, blocks.size)
+        }
+    }
+
+    private fun syncToolBlocksWithEvents(
+        blocks: List<ChatStreamBlock>,
+        updatedEvents: List<AgentToolEvent>
+    ): List<ChatStreamBlock> {
+        if (blocks.none { it.type == ChatBlockType.TOOL }) {
+            return insertToolBlocksBeforeResponse(
+                blocks,
+                updatedEvents.map { ChatStreamBlock(ChatBlockType.TOOL, "", toolEvent = it) }
+            )
+        }
+        var evCursor = 0
+        return blocks.map { block ->
+            if (block.type == ChatBlockType.TOOL) {
+                val updated = updatedEvents.getOrNull(evCursor++)
+                if (updated != null) block.copy(toolEvent = updated) else block
+            } else {
+                block
+            }
+        }
     }
 
     private fun stripAgentDirective(content: String): String {
@@ -165,17 +249,19 @@ object ChatHistoryMapper {
     }
 
     private fun statusLabel(status: String): String = when {
-        status == "OK" -> "Готово"
-        status == "DENIED" -> "Отклонено"
-        status.startsWith("EXIT_") -> "Код ${status.removePrefix("EXIT_")}"
+        status == "OK" -> AppI18n.s("Готово", "Done")
+        status == "DENIED" -> AppI18n.s("Отклонено", "Denied")
+        status.startsWith("EXIT_") -> AppI18n.s("Код ", "Exit ") + status.removePrefix("EXIT_")
         else -> status
     }
 
     private fun describeCall(tool: String, args: org.json.JSONObject): String = when (tool.lowercase()) {
         "shell" -> args.optString("command").ifBlank { "shell" }.take(72)
-        "read" -> "Чтение: ${args.optString("path").ifBlank { "?" }}"
-        "write" -> "Запись: ${args.optString("path").ifBlank { "?" }}"
-        "edit" -> "Правка: ${args.optString("path").ifBlank { "?" }}"
+        "read" -> "${AppI18n.s("Чтение", "Read")}: ${args.optString("path").ifBlank { "?" }}"
+        "write" -> "${AppI18n.s("Запись", "Write")}: ${args.optString("path").ifBlank { "?" }}"
+        "edit" -> "${AppI18n.s("Правка", "Edit")}: ${args.optString("path").ifBlank { "?" }}"
         else -> tool
     }
+
+    private val LEGACY_FILE_TOOLS = setOf("read", "write", "edit")
 }

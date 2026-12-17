@@ -50,12 +50,14 @@ private data class AlpineCardFile(
     val file: File,
     val size: Long,
     val mime: String,
-    val isImage: Boolean
+    val isImage: Boolean,
+    val isDirectory: Boolean = false,
+    val itemCount: Int = 0
 )
 
 /**
- * Карточка файла из Alpine, которую модель показывает markdown-ссылкой
- * `[имя](/app_files/...)`: иконка/превью, имя, размер и кнопка «Скачать».
+ * Карточка файла или папки из Alpine, которую модель показывает markdown-ссылкой
+ * `[имя](/путь)`: иконка/превью, имя, размер и кнопка «Скачать».
  */
 @Composable
 fun AlpineFileCard(
@@ -70,12 +72,14 @@ fun AlpineFileCard(
     val loaded by produceState<AlpineCardFile?>(initialValue = null, path) {
         value = withContext(Dispatchers.IO) {
             val file = AlpineFileResolver.resolve(context, path) ?: return@withContext null
-            if (!file.isFile) return@withContext null
+            val info = AlpineFileResolver.info(context, path) ?: return@withContext null
             AlpineCardFile(
                 file = file,
-                size = file.length(),
-                mime = AlpineFileResolver.guessMime(file.name),
-                isImage = AlpineFileResolver.guessMime(file.name).startsWith("image/")
+                size = info.sizeBytes,
+                mime = info.mime,
+                isImage = info.isImage,
+                isDirectory = info.isDirectory,
+                itemCount = info.itemCount
             )
         }
     }
@@ -92,15 +96,21 @@ fun AlpineFileCard(
     var saving by remember(path) { mutableStateOf(false) }
     var status by remember(path) { mutableStateOf<Pair<String, Boolean>?>(null) }
 
-    val displayName = loaded?.file?.name
-        ?: label.trim().ifBlank { path.substringAfterLast('/').ifBlank { "файл" } }
-    val accent = fileAccent(displayName)
-    val meta = if (loaded == null) {
-        "файл не найден"
-    } else {
-        val ext = displayName.substringAfterLast('.', "").uppercase()
-        val kind = if (loaded?.isImage == true) "изображение" else if (ext.isBlank()) "файл" else ext
-        "$kind · ${AlpineFileResolver.formatSize(loaded?.size ?: 0L)}"
+    val displayName = loaded?.file?.name?.takeIf { it.isNotBlank() }
+        ?: label.trim().ifBlank { path.substringAfterLast('/').ifBlank { tr("файл", "file") } }
+    val accent = if (loaded?.isDirectory == true) du.textPrimary else fileAccent(displayName)
+    val meta = when {
+        loaded == null -> tr("не найдено", "not found")
+        loaded?.isDirectory == true -> {
+            val count = loaded?.itemCount ?: 0
+            val countLabel = if (AppI18n.isEnglish) "$count files" else "$count ф."
+            "${tr("Папка", "Folder")} · $countLabel · ${AlpineFileResolver.formatSize(loaded?.size ?: 0L)}"
+        }
+        else -> {
+            val ext = displayName.substringAfterLast('.', "").uppercase()
+            val kind = if (loaded?.isImage == true) tr("изображение", "image") else if (ext.isBlank()) tr("файл", "file") else ext
+            "$kind · ${AlpineFileResolver.formatSize(loaded?.size ?: 0L)}"
+        }
     }
 
     Surface(
@@ -130,7 +140,7 @@ fun AlpineFileCard(
                     )
                 } else {
                     Icon(
-                        imageVector = fileIcon(displayName),
+                        imageVector = if (loaded?.isDirectory == true) AppIcons.Folder else fileIcon(displayName),
                         contentDescription = null,
                         tint = accent,
                         modifier = Modifier.size(20.dp)
@@ -187,11 +197,11 @@ fun AlpineFileCard(
                             val result = AlpineFileDownloader.save(
                                 context = context,
                                 rawPath = path,
-                                displayName = loaded?.file?.name ?: displayName
+                                displayName = loaded?.file?.name?.takeIf { it.isNotBlank() } ?: displayName
                             )
                             status = result.fold(
-                                onSuccess = { "Сохранено: ${it.location}" to true },
-                                onFailure = { (it.message ?: "Не удалось сохранить") to false }
+                                onSuccess = { "${AppI18n.s("Сохранено", "Saved")}: ${it.location}" to true },
+                                onFailure = { (it.message ?: AppI18n.s("Не удалось сохранить", "Save failed")) to false }
                             )
                             saving = false
                         }
@@ -211,8 +221,8 @@ fun AlpineFileCard(
                     Text(
                         text = when {
                             saving -> "…"
-                            enabled -> "Скачать"
-                            else -> "Нет файла"
+                            enabled -> tr("Скачать", "Download")
+                            else -> tr("Нет файла", "Missing")
                         },
                         color = if (enabled) du.textPrimary else du.textDim,
                         style = MaterialTheme.typography.labelSmall,

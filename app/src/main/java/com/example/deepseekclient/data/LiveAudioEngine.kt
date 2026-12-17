@@ -7,7 +7,6 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -219,11 +218,6 @@ class LiveMicrophoneCapture {
                 AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true }
             } else null
         }.getOrNull()
-        val ns = runCatching {
-            if (NoiseSuppressor.isAvailable()) {
-                NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
-            } else null
-        }.getOrNull()
 
         val frameBytes = (sampleRate / 25) * 2 // 40ms * 16000Hz * 2B = 1280 bytes
         val buffer = ByteArray(frameBytes)
@@ -246,7 +240,6 @@ class LiveMicrophoneCapture {
             }
         } finally {
             runCatching { aec?.release() }
-            runCatching { ns?.release() }
             runCatching {
                 record.stop()
                 record.release()
@@ -256,9 +249,10 @@ class LiveMicrophoneCapture {
 
     @SuppressLint("MissingPermission")
     private fun createAudioRecord(sampleRate: Int, bufferSize: Int): AudioRecord? {
+        // VOICE_RECOGNITION настроен под дальний/нормальный голос для ASR, без телефонного урезания чувствительности.
         for (source in listOf(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
             MediaRecorder.AudioSource.MIC
         )) {
             val candidate = runCatching {

@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -79,21 +80,29 @@ import com.example.deepseekclient.data.ShumeiVerification
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-private enum class AuthTab(val title: String) {
-    EMAIL("Почта"),
-    PHONE("Телефон"),
-    SMS("Код SMS")
+private enum class AuthTab {
+    EMAIL,
+    PHONE,
+    SMS;
+
+    fun label(isEnglish: Boolean): String = when (this) {
+        EMAIL -> if (isEnglish) "Email" else "Почта"
+        PHONE -> if (isEnglish) "Phone" else "Телефон"
+        SMS -> if (isEnglish) "SMS" else "Код SMS"
+    }
 }
 
 @Composable
 fun AuthScreen(
     authRepo: DeepSeekAuthRepository,
     shumeiStore: ShumeiPreferencesStore,
+    onSelectAppLanguage: (AppLanguage) -> Unit = {},
     onRequestShumeiCaptcha: (suspend (region: String) -> ShumeiVerification)? = null,
     onAuthenticated: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val du = MaterialTheme.deepUpgrade
+    val isEnglish = LocalIsEnglish.current
     val initialShumei = remember { shumeiStore.read() }
 
     var selectedTab by rememberSaveable { mutableStateOf(AuthTab.EMAIL) }
@@ -136,7 +145,12 @@ fun AuthScreen(
             }
             .onFailure { err ->
                 sdkInitFailed = shumeiDeviceId.isBlank()
-                if (sdkInitFailed) errorMsg = err.message ?: "Не удалось инициализировать защиту входа"
+                if (sdkInitFailed) {
+                    errorMsg = err.message ?: AppI18n.s(
+                        "Не удалось инициализировать защиту входа",
+                        "Failed to initialize login security"
+                    )
+                }
             }
     }
 
@@ -148,19 +162,28 @@ fun AuthScreen(
         when (val out = result.outcome) {
             is DeepSeekLoginOutcome.Authenticated -> onAuthenticated()
             is DeepSeekLoginOutcome.MfaRequired ->
-                errorMsg = "Требуется дополнительное подтверждение (HTTP ${result.statusCode})"
+                errorMsg = AppI18n.s(
+                    "Требуется дополнительное подтверждение (HTTP ${result.statusCode})",
+                    "Additional verification required (HTTP ${result.statusCode})"
+                )
             is DeepSeekLoginOutcome.MfaCodeRequired -> {
                 mfaSessionId = out.mfaSessionId
                 mfaChallenge = null
-                infoMsg = "Отправляем код подтверждения…"
+                infoMsg = AppI18n.s("Отправляем код подтверждения…", "Sending verification code…")
             }
             is DeepSeekLoginOutcome.MfaSignatureRequired -> {
                 mfaSessionId = out.mfaSessionId
                 mfaChallenge = out.mfaChallenge
-                infoMsg = "Подтвердите вход устройством или одноразовым кодом"
+                infoMsg = AppI18n.s(
+                    "Подтвердите вход устройством или одноразовым кодом",
+                    "Confirm login with device key or one-time code"
+                )
             }
             is DeepSeekLoginOutcome.Rejected ->
-                errorMsg = out.message ?: "Ошибка входа (HTTP ${result.statusCode}, код ${out.bizCode ?: "-"})"
+                errorMsg = out.message ?: AppI18n.s(
+                    "Ошибка входа (HTTP ${result.statusCode}, код ${out.bizCode ?: "-"})",
+                    "Sign-in error (HTTP ${result.statusCode}, code ${out.bizCode ?: "-"})"
+                )
         }
     }
 
@@ -169,7 +192,10 @@ fun AuthScreen(
             infoMsg = successMessage
             onSuccess()
         } else {
-            errorMsg = result.message ?: "Запрос отклонён (HTTP ${result.statusCode}, код ${result.bizCode ?: "-"})"
+            errorMsg = result.message ?: AppI18n.s(
+                "Запрос отклонён (HTTP ${result.statusCode}, код ${result.bizCode ?: "-"})",
+                "Request rejected (HTTP ${result.statusCode}, code ${result.bizCode ?: "-"})"
+            )
         }
     }
 
@@ -186,7 +212,7 @@ fun AuthScreen(
             try {
                 block()
             } catch (e: Exception) {
-                errorMsg = e.message ?: "Сетевая ошибка"
+                errorMsg = e.message ?: AppI18n.s("Сетевая ошибка", "Network error")
             } finally {
                 busy = false
             }
@@ -200,14 +226,18 @@ fun AuthScreen(
                 first.message?.contains("RECAPTCHA", ignoreCase = true) == true ||
                 first.message?.contains("CAPTCHA", ignoreCase = true) == true
             )
+        val sentMsg = AppI18n.s(
+            "Одноразовый код отправлен на почту или телефон",
+            "One-time code sent to email or phone"
+        )
         if (needsCaptcha) {
-            infoMsg = "Подтвердите проверку для отправки кода"
+            infoMsg = AppI18n.s("Подтвердите проверку для отправки кода", "Complete check to send code")
             handleOpResult(
                 authRepo.createMfaVerificationCode(sessionId, CaptchaMethod.HCAPTCHA),
-                "Одноразовый код отправлен на почту или телефон"
+                sentMsg
             )
         } else {
-            handleOpResult(first, "Одноразовый код отправлен на почту или телефон")
+            handleOpResult(first, sentMsg)
         }
     }
 
@@ -216,6 +246,34 @@ fun AuthScreen(
             .fillMaxSize()
             .background(du.bgPage)
     ) {
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                .background(du.bgSurface)
+                .clickable {
+                    onSelectAppLanguage(if (isEnglish) AppLanguage.RU else AppLanguage.EN)
+                }
+                .padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = AppIcons.Globe,
+                contentDescription = tr("Язык приложения", "App language"),
+                tint = du.textMuted,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = if (isEnglish) "English" else "Русский",
+                color = du.textBody,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -233,18 +291,18 @@ fun AuthScreen(
             ) {
                 AuthBrandMark()
                 Text(
-                    text = if (registerMode) "Создать аккаунт" else "Вход в Re:seek",
+                    text = if (registerMode) tr("Создать аккаунт", "Create account") else tr("Вход в Re:seek", "Sign in to Re:seek"),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = du.textPrimary
                 )
                 Text(
                     text = if (mfaSessionId != null) {
-                        "Подтверждение аккаунта DeepSeek"
+                        tr("Подтверждение аккаунта DeepSeek", "Verify DeepSeek account")
                     } else if (registerMode) {
-                        "Регистрация нового аккаунта DeepSeek"
+                        tr("Регистрация нового аккаунта DeepSeek", "Register a new DeepSeek account")
                     } else {
-                        "Используйте аккаунт DeepSeek"
+                        tr("Используйте аккаунт DeepSeek", "Use your DeepSeek account")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = du.textMuted
@@ -282,7 +340,7 @@ fun AuthScreen(
                     if (sdkInitFailed) {
                         Spacer(Modifier.height(8.dp))
                         AuthSecondaryButton(
-                            label = "Повторить инициализацию",
+                            label = tr("Повторить инициализацию", "Retry initialization"),
                             enabled = !busy,
                             onClick = { runTask { initShumeiSdkIfNeeded(force = true) } }
                         )
@@ -393,7 +451,7 @@ fun AuthScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = tab.title,
+                                            text = tab.label(isEnglish),
                                             color = tabFg,
                                             style = MaterialTheme.typography.labelLarge,
                                             maxLines = 1,
@@ -418,20 +476,20 @@ fun AuthScreen(
                                     AuthTextField(
                                         value = email,
                                         onValueChange = { email = it },
-                                        placeholder = "Электронная почта",
+                                        placeholder = tr("Электронная почта", "Email"),
                                         keyboardType = KeyboardType.Email,
                                         imeAction = ImeAction.Next
                                     )
                                     AuthTextField(
                                         value = password,
                                         onValueChange = { password = it },
-                                        placeholder = "Пароль",
+                                        placeholder = tr("Пароль", "Password"),
                                         isPassword = true,
                                         keyboardType = KeyboardType.Password,
                                         imeAction = ImeAction.Done
                                     )
                                     AuthPrimaryButton(
-                                        label = "Войти",
+                                        label = tr("Войти", "Sign in"),
                                         enabled = !busy && email.isNotBlank() && password.isNotBlank(),
                                         onClick = {
                                             runTask {
@@ -451,13 +509,13 @@ fun AuthScreen(
                                     AuthTextField(
                                         value = password,
                                         onValueChange = { password = it },
-                                        placeholder = "Пароль",
+                                        placeholder = tr("Пароль", "Password"),
                                         isPassword = true,
                                         keyboardType = KeyboardType.Password,
                                         imeAction = ImeAction.Done
                                     )
                                     AuthPrimaryButton(
-                                        label = "Войти",
+                                        label = tr("Войти", "Sign in"),
                                         enabled = !busy && mobile.isNotBlank() && password.isNotBlank(),
                                         onClick = {
                                             runTask {
@@ -488,13 +546,13 @@ fun AuthScreen(
                                         AuthTextField(
                                             value = smsCode,
                                             onValueChange = { smsCode = it },
-                                            placeholder = "Код из SMS",
+                                            placeholder = tr("Код из SMS", "SMS code"),
                                             keyboardType = KeyboardType.Number,
                                             imeAction = ImeAction.Done,
                                             modifier = Modifier.weight(1f)
                                         )
                                         AuthSecondaryButton(
-                                            label = "Отправить",
+                                            label = tr("Отправить", "Send"),
                                             enabled = !busy && mobile.isNotBlank(),
                                             fillWidth = false,
                                             onClick = {
@@ -522,14 +580,14 @@ fun AuthScreen(
                                                     )
                                                     handleOpResult(
                                                         authRepo.createSmsVerificationCode(payload),
-                                                        "SMS-код отправлен"
+                                                        AppI18n.s("SMS-код отправлен", "SMS code sent")
                                                     )
                                                 }
                                             }
                                         )
                                     }
                                     AuthPrimaryButton(
-                                        label = "Войти по коду",
+                                        label = tr("Войти по коду", "Sign in with code"),
                                         enabled = !busy && mobile.isNotBlank() && smsCode.isNotBlank(),
                                         onClick = {
                                             runTask {
@@ -551,7 +609,7 @@ fun AuthScreen(
                             AuthTextField(
                                 value = email,
                                 onValueChange = { email = it },
-                                placeholder = "Электронная почта",
+                                placeholder = tr("Электронная почта", "Email"),
                                 keyboardType = KeyboardType.Email,
                                 imeAction = ImeAction.Next
                             )
@@ -563,20 +621,20 @@ fun AuthScreen(
                                 AuthTextField(
                                     value = regCode,
                                     onValueChange = { regCode = it },
-                                    placeholder = "Код из письма",
+                                    placeholder = tr("Код из письма", "Email code"),
                                     keyboardType = KeyboardType.Number,
                                     imeAction = ImeAction.Next,
                                     modifier = Modifier.weight(1f)
                                 )
                                 AuthSecondaryButton(
-                                    label = "Отправить",
+                                    label = tr("Отправить", "Send"),
                                     enabled = !busy && email.isNotBlank(),
                                     fillWidth = false,
                                     onClick = {
                                         runTask {
                                             handleOpResult(
-                                                authRepo.createEmailVerificationCode(email.trim(), "ru", "register"),
-                                                "Код отправлен на почту"
+                                                authRepo.createEmailVerificationCode(email.trim(), if (isEnglish) "en" else "ru", "register"),
+                                                AppI18n.s("Код отправлен на почту", "Verification code sent to email")
                                             )
                                         }
                                     }
@@ -585,19 +643,19 @@ fun AuthScreen(
                             AuthTextField(
                                 value = password,
                                 onValueChange = { password = it },
-                                placeholder = "Пароль",
+                                placeholder = tr("Пароль", "Password"),
                                 isPassword = true,
                                 keyboardType = KeyboardType.Password,
                                 imeAction = ImeAction.Done
                             )
                             AuthPrimaryButton(
-                                label = "Создать аккаунт",
+                                label = tr("Создать аккаунт", "Create account"),
                                 enabled = !busy && email.isNotBlank() && regCode.isNotBlank() && password.isNotBlank(),
                                 onClick = {
                                     runTask {
                                         val reg = EmailRegistration(
                                             region = defaultRegion,
-                                            locale = "ru",
+                                            locale = if (isEnglish) "en" else "ru",
                                             deviceId = shumeiDeviceId.trim(),
                                             email = email.trim(),
                                             emailVerificationCode = regCode.trim(),
@@ -605,7 +663,7 @@ fun AuthScreen(
                                         )
                                         handleOpResult(
                                             authRepo.registerEmail(reg),
-                                            "Аккаунт создан, теперь можно войти"
+                                            AppI18n.s("Аккаунт создан, теперь можно войти", "Account created, you can sign in now")
                                         ) {
                                             registerMode = false
                                             selectedTab = AuthTab.EMAIL
@@ -620,7 +678,11 @@ fun AuthScreen(
                 Spacer(Modifier.height(14.dp))
 
                 Text(
-                    text = if (registerMode) "Уже есть аккаунт? Войти" else "Нет аккаунта? Зарегистрироваться",
+                    text = if (registerMode) {
+                        tr("Уже есть аккаунт? Войти", "Already have an account? Sign in")
+                    } else {
+                        tr("Нет аккаунта? Зарегистрироваться", "No account? Sign up")
+                    },
                     color = du.textMuted,
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier
@@ -802,7 +864,7 @@ private fun PhoneRow(
         AuthTextField(
             value = mobile,
             onValueChange = onMobileChange,
-            placeholder = "Номер телефона",
+            placeholder = tr("Номер телефона", "Phone number"),
             keyboardType = KeyboardType.Phone,
             imeAction = ImeAction.Next,
             modifier = Modifier.weight(0.74f)
@@ -833,14 +895,14 @@ private fun MfaCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Подтверждение входа",
+                text = tr("Подтверждение входа", "Verify sign-in"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = du.textPrimary
             )
             if (hasChallenge) {
                 AuthSecondaryButton(
-                    label = "Подтвердить ключом устройства",
+                    label = tr("Подтвердить ключом устройства", "Verify with device key"),
                     enabled = !busy,
                     onClick = onVerifySignature
                 )
@@ -848,12 +910,12 @@ private fun MfaCard(
             AuthTextField(
                 value = code,
                 onValueChange = onCodeChange,
-                placeholder = "Код подтверждения",
+                placeholder = tr("Код подтверждения", "Verification code"),
                 keyboardType = KeyboardType.Number,
                 imeAction = ImeAction.Done
             )
             AuthPrimaryButton(
-                label = "Подтвердить",
+                label = tr("Подтвердить", "Confirm"),
                 enabled = !busy && code.isNotBlank(),
                 onClick = onConfirmCode
             )
@@ -863,7 +925,7 @@ private fun MfaCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Назад",
+                    text = tr("Назад", "Back"),
                     color = du.textMuted,
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier
@@ -872,7 +934,7 @@ private fun MfaCard(
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
                 Text(
-                    text = "Отправить код ещё раз",
+                    text = tr("Отправить код ещё раз", "Resend code"),
                     color = du.textMuted,
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier

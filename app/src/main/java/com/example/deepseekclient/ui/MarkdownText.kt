@@ -229,7 +229,7 @@ private fun MarkdownCodeBlock(lang: String, code: String) {
                 ) {
                     Icon(
                         imageVector = if (copied) AppIcons.Check else AppIcons.Copy,
-                        contentDescription = "Копировать код",
+                        contentDescription = tr("Копировать код", "Copy code"),
                         tint = if (copied) du.accentOk else du.textMuted,
                         modifier = Modifier.size(14.dp)
                     )
@@ -542,7 +542,7 @@ private fun extractAlpineFileLinks(source: String): List<MdFileLink> =
             val path = normalizeAlpineUrl(match.groupValues[2])
             if (!isAlpineFilePath(path)) return@mapNotNull null
             val label = match.groupValues[1].trim().ifBlank {
-                path.substringAfterLast('/').ifBlank { "файл" }
+                path.substringAfterLast('/').ifBlank { AppI18n.s("файл", "file") }
             }
             MdFileLink(label = label, path = path)
         }

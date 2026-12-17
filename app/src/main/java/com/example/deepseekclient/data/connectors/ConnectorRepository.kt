@@ -31,10 +31,11 @@ class ConnectorRepository(context: Context) {
             val manifestFile = File(dir, "manifest.json")
             if (!manifestFile.isFile) return@mapNotNull null
             val raw = runCatching { manifestFile.readText() }.getOrNull() ?: return@mapNotNull null
-            val manifest = ConnectorManifestParser.parse(raw, dir.name) ?: run {
+            val parsed = ConnectorManifestParser.parse(raw, dir.name) ?: run {
                 Log.w(TAG, "Skipping invalid connector manifest: ${manifestFile.absolutePath}")
                 null
             } ?: return@mapNotNull null
+            val manifest = parsed.copy(iconSvg = loadIconSvg(dir, parsed.iconFile))
             ensureReadme(manifest)
             manifest
         }.sortedWith(
@@ -156,7 +157,10 @@ class ConnectorRepository(context: Context) {
             } else {
                 null
             }
+            val bundledHasIcon = assetExists("$ASSET_DIR/$id/icon.svg")
+            val localIconMissing = bundledHasIcon && !File(targetDir, "icon.svg").isFile
             val needsCopy = !targetManifest.isFile ||
+                localIconMissing ||
                 (bundledVersion != null && versionGreater(bundledVersion, localVersion))
             if (needsCopy) {
                 runCatching { copyAssetDir("$ASSET_DIR/$id", targetDir) }
@@ -164,6 +168,32 @@ class ConnectorRepository(context: Context) {
             }
         }
     }
+
+    private fun assetExists(path: String): Boolean = runCatching {
+        appContext.assets.open(path).close()
+        true
+    }.getOrDefault(false)
+
+    fun iconSvgForTool(toolName: String): String? {
+        val clean = toolName.trim().lowercase()
+        val dot = clean.indexOf('.')
+        if (dot <= 0) return null
+        val id = clean.substring(0, dot)
+        val manifests = cachedAll().ifEmpty { loadAll() }
+        return manifests.firstOrNull { it.id == id }?.iconSvg
+    }
+
+    private fun loadIconSvg(dir: File, iconFileName: String): String? = runCatching {
+        val safeName = iconFileName.trim().ifBlank { "icon.svg" }
+        val target = File(dir, safeName)
+        val dirCanonical = dir.canonicalFile
+        val targetCanonical = target.canonicalFile
+        if (targetCanonical.parentFile != dirCanonical && !targetCanonical.path.startsWith(dirCanonical.path + File.separator)) {
+            return@runCatching null
+        }
+        if (!targetCanonical.isFile || targetCanonical.length() > MAX_ICON_BYTES) return@runCatching null
+        targetCanonical.readText()
+    }.getOrNull()
 
     /** README генерируется из манифеста: обновляем, если содержимое изменилось. */
     private fun ensureReadme(manifest: ConnectorManifest) {
@@ -215,10 +245,49 @@ class ConnectorRepository(context: Context) {
         return false
     }
 
+    fun bundledIds(): Set<String> =
+        runCatching { appContext.assets.list(ASSET_DIR)?.toSet().orEmpty() }
+            .getOrDefault(emptySet())
+
+    fun installImportedPack(pack: ImportedConnectorPack): ConnectorManifest {
+        val id = pack.manifest.id
+        if (!ConnectorImportSupport.isSafeId(id)) {
+            error("Недопустимый id коннектора: $id")
+        }
+        if (id in bundledIds()) {
+            error("Нельзя перезаписать встроенный коннектор «$id»")
+        }
+        val targetDir = File(rootDir, id)
+        targetDir.mkdirs()
+        File(targetDir, "manifest.json").writeText(pack.manifestRaw)
+        val iconFile = File(targetDir, pack.manifest.iconFile)
+        if (!pack.iconSvg.isNullOrBlank()) {
+            iconFile.writeText(pack.iconSvg)
+        } else if (iconFile.exists()) {
+            iconFile.delete()
+        }
+        val installed = pack.manifest.copy(directory = id)
+        ensureReadme(installed)
+        loadAll()
+        return installed
+    }
+
+    fun removeCustomPack(id: String): Boolean {
+        if (!ConnectorImportSupport.isSafeId(id) || id in bundledIds()) return false
+        val targetDir = File(rootDir, id)
+        val deleted = if (targetDir.exists()) targetDir.deleteRecursively() else false
+        if (deleted) {
+            setEnabled(id, false)
+            loadAll()
+        }
+        return deleted
+    }
+
     private companion object {
         const val TAG = "ConnectorRepository"
         const val PREFS_NAME = "connector_prefs"
         const val KEY_ENABLED = "enabled_ids"
         const val ASSET_DIR = "connectors"
+        const val MAX_ICON_BYTES = 16_384L
     }
 }

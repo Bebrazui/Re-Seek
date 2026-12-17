@@ -8,7 +8,7 @@
 
 Independent native Android client for DeepSeek in Kotlin and Jetpack Compose — built around the direct SSE/WebSocket protocol with an embedded Alpine Linux `proot` agent, Live Voice mode without third-party API keys, declarative HTTPS connectors, selective cross-chat memory, and sandboxed HTML/SVG artifact previews.
 
-**[Download Latest APK (`v0.3.0`)](https://github.com/Bebrazui/Re-Seek/releases/latest)** · **No telemetry, no bloat, Android 8.0+ (`arm64-v8a`)**
+**[Download Latest APK (`v0.4.0`)](https://github.com/Bebrazui/Re-Seek/releases/latest)** · **No telemetry, no bloat, Android 8.0+ (`arm64-v8a`)**
 
 ---
 
@@ -22,11 +22,11 @@ Independent native Android client for DeepSeek in Kotlin and Jetpack Compose —
 
 ## Why Re:seek
 
-- **Live Voice Mode (Built-In ASR + TTS):** Real-time WebSocket voice conversations using DeepSeek's native speech streams with a 180 Hz high-pass, ZCR, and crest-factor VAD noise gate + instant barge-in. No OpenAI/ElevenLabs keys required.
-- **Local Alpine `proot` Agent:** Runs `shell`, `read`, `write`, and `edit` tools inside an embedded `aarch64` Alpine Linux rootfs with `/sdcard` access, attachment staging, and clickable file download cards.
-- **Declarative HTTPS Connectors (Even Without Agent Mode):** Add `manifest.json` packs for GitHub, Gmail, Google Calendar, Notion, Telegram, or Open-Meteo (`geocode` + `forecast`) with strict HTTPS host allowlists, Keystore-encrypted tokens bound to manifest hosts, and untrusted-output isolation.
-- **Multi-Block Reasoning & Search Timeline:** Preserves interleaved server fragments (`THINK` -> `SEARCH` -> `THINK` -> `RESPONSE`) and collapses multi-step tool/search traces cleanly into an expandable **Work** group.
-- **Selective Auto-Memory & Workspaces:** Cross-chat `memory.save` / `memory.forget` bounded to 16 short facts (`<= 120` chars each, `<= 1200` total) with deduplication, alongside isolated project workspaces and full-text chat message search.
+- **Live Voice Mode & On-Demand Answer Speech (Built-In ASR + TTS):** Real-time WebSocket voice conversations with a 180 Hz high-pass, ZCR, and crest-factor VAD noise gate + barge-in, plus one-tap **Speak/Stop** playback directly on any assistant message using DeepSeek's native TTS stream. No third-party keys required.
+- **Minimal FreeHand-Style Alpine `proot` Agent:** Runs a single streamlined `shell` tool inside an embedded `aarch64` Alpine Linux rootfs (`ash`, `apk`, `/sdcard` access, up to 48 steps with live context/time telemetry), clickable file and folder cards (folders automatically bundle to `.zip` on download), and clean multi-step turn merging.
+- **Custom & Bundled HTTPS Connectors (With or Without Agent):** Built-in packs for GitHub, Gmail, Google Calendar, Notion, Telegram, and Open-Meteo with bundled monochrome SVG icons, plus one-click import of custom connector packs from `.zip` archives or `https://` links (with mandatory host/tool inspection before install), strict host allowlists, Keystore-encrypted tokens, and untrusted-output isolation.
+- **Unified Reasoning, Search & Tool Timeline:** Preserves interleaved `THINK`, `SEARCH`, and `TOOL` blocks in chronological order (`ChatStreamBlock`), rendering connector SVGs inline and collapsing multi-step traces cleanly into a compact expandable **Work** group.
+- **Selective Auto-Memory, App i18n & Workspaces:** Cross-chat `memory.save` / `memory.forget` bounded to 16 short facts (`<= 120` chars each, `<= 1200` total) with deduplication, Russian/English/System UI switching (`AppI18n`), isolated project workspaces, back-gesture to start a fresh chat, and full-text chat message search.
 - **Sandboxed Artifact Preview:** Live HTML/SVG preview inside a locked-down `WebView` (`allowFileAccess = false`, `allowContentAccess = false`, `domStorageEnabled = false`) with Code/Preview toggle and fullscreen mode.
 - **Zero-Allocation PoW & Fast SSE:** Direct `BufferedSource` SSE streaming, O(N) delta reduction, session pre-warming, and a multi-threaded `DeepSeekHashV1` Proof-of-Work solver.
 
@@ -59,7 +59,7 @@ flowchart TD
 
 ### Key Modules
 
-- **Application (`app/`):** Jetpack Compose UI, `ChatViewModel`, OkHttp SSE/WebSocket transport, AES-256-GCM Keystore vault, Alpine rootfs extractor & executor, connector engine, search index, and 90-test unit suite.
+- **Application (`app/`):** Jetpack Compose UI, `ChatViewModel`, OkHttp SSE/WebSocket transport, AES-256-GCM Keystore vault, Alpine rootfs extractor & executor, connector engine + ZIP/HTTPS importer, search index, and 99-test unit suite.
 - **Anti-fraud Bridge (`shumei/`):** Local Android library module (`com.ishumei.smantifraud`) integrating genuine device identity signals without bypassing verification checks.
 
 ---
@@ -78,7 +78,7 @@ flowchart TD
 ### Option 1: Install Prebuilt APK
 
 1. Open [GitHub Releases](https://github.com/Bebrazui/Re-Seek/releases).
-2. Download `Re-seek-v0.3.0-arm64.apk` (Android 8.0+ / `arm64-v8a`).
+2. Download `Re-seek-v0.4.0-arm64.apk` (Android 8.0+ / `arm64-v8a`).
 3. Install on your device and sign in with your DeepSeek account.
 
 ### Option 2: Build from Source

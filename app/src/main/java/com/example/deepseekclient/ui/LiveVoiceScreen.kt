@@ -95,11 +95,11 @@ fun LiveVoiceScreen(
     )
 
     val phaseText = when (state.phase) {
-        LiveVoicePhase.LISTENING -> if (state.userTranscript.isNotBlank()) "Слушаю…" else "Говорите…"
-        LiveVoicePhase.PROCESSING -> "Обработка…"
-        LiveVoicePhase.SPEAKING -> "Отвечает…"
-        LiveVoicePhase.MUTED -> "Микрофон выключен"
-        LiveVoicePhase.ERROR -> "Ошибка голоса"
+        LiveVoicePhase.LISTENING -> if (state.userTranscript.isNotBlank()) tr("Слушаю…", "Listening…") else tr("Говорите…", "Speak…")
+        LiveVoicePhase.PROCESSING -> tr("Обработка…", "Thinking…")
+        LiveVoicePhase.SPEAKING -> tr("Отвечает…", "Speaking…")
+        LiveVoicePhase.MUTED -> tr("Микрофон выключен", "Mic muted")
+        LiveVoicePhase.ERROR -> tr("Ошибка голоса", "Voice error")
     }
 
     Surface(
@@ -120,7 +120,7 @@ fun LiveVoiceScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Голосовой режим",
+                    text = tr("Голосовой режим", "Live Voice"),
                     color = du.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
@@ -128,7 +128,7 @@ fun LiveVoiceScreen(
                 IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
                     Icon(
                         imageVector = AppIcons.Close,
-                        contentDescription = "Закрыть",
+                        contentDescription = tr("Закрыть", "Close"),
                         tint = du.textMuted,
                         modifier = Modifier.size(18.dp)
                     )
@@ -210,7 +210,7 @@ fun LiveVoiceScreen(
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Text(
-                                text = "Повторить",
+                                text = tr("Повторить", "Retry"),
                                 color = du.textPrimary,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
@@ -233,7 +233,7 @@ fun LiveVoiceScreen(
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Text(
-                                text = "Вы",
+                                text = tr("Вы", "You"),
                                 color = du.textDim,
                                 style = MaterialTheme.typography.labelSmall
                             )
@@ -265,7 +265,7 @@ fun LiveVoiceScreen(
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Text(
-                                    text = "Ответ",
+                                    text = tr("Ответ", "Reply"),
                                     color = du.textDim,
                                     style = MaterialTheme.typography.labelSmall
                                 )
@@ -279,7 +279,10 @@ fun LiveVoiceScreen(
                         }
                     } else if (state.userTranscript.isBlank() && state.errorText.isNullOrBlank()) {
                         Text(
-                            text = "Скажите фразу и сделайте короткую паузу — ответ озвучится автоматически.",
+                            text = tr(
+                                "Скажите фразу и сделайте короткую паузу — ответ озвучится автоматически.",
+                                "Speak and pause briefly — the reply will play automatically."
+                            ),
                             color = du.textDim,
                             style = MaterialTheme.typography.bodySmall,
                             textAlign = TextAlign.Center,
@@ -300,7 +303,7 @@ fun LiveVoiceScreen(
             ) {
                 LiveControlButton(
                     icon = if (state.muted) AppIcons.MicOff else AppIcons.Mic,
-                    label = if (state.muted) "Включить" else "Тише",
+                    label = if (state.muted) tr("Включить", "Unmute") else tr("Тише", "Mute"),
                     emphasized = state.muted,
                     onClick = onToggleMute
                 )
@@ -309,7 +312,7 @@ fun LiveVoiceScreen(
                     state.phase == LiveVoicePhase.SPEAKING || state.phase == LiveVoicePhase.PROCESSING -> {
                         LiveControlButton(
                             icon = AppIcons.Stop,
-                            label = "Перебить",
+                            label = tr("Перебить", "Interrupt"),
                             emphasized = true,
                             onClick = onInterrupt
                         )
@@ -317,7 +320,7 @@ fun LiveVoiceScreen(
                     state.phase == LiveVoicePhase.LISTENING && state.userTranscript.isNotBlank() -> {
                         LiveControlButton(
                             icon = AppIcons.Send,
-                            label = "Отправить",
+                            label = tr("Отправить", "Send"),
                             emphasized = true,
                             onClick = onSendNow
                         )
@@ -326,7 +329,7 @@ fun LiveVoiceScreen(
 
                 LiveControlButton(
                     icon = AppIcons.Close,
-                    label = "Выйти",
+                    label = tr("Выйти", "Exit"),
                     emphasized = false,
                     onClick = onClose
                 )

@@ -95,7 +95,9 @@ data class ConnectorManifest(
     val auth: ConnectorAuth,
     val hosts: List<String>,
     val tools: List<ConnectorTool>,
-    val directory: String
+    val directory: String,
+    val iconFile: String = "icon.svg",
+    val iconSvg: String? = null
 ) {
     val authType: String get() = auth.type
     val executableTools: List<ConnectorTool> get() = tools.filter { it.executable }
@@ -167,7 +169,8 @@ object ConnectorManifestParser {
             ),
             hosts = hosts,
             tools = tools,
-            directory = directory
+            directory = directory,
+            iconFile = root.optString("icon").trim().ifBlank { "icon.svg" }
         )
     }.getOrNull()
 

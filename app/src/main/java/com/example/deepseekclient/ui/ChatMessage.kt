@@ -84,6 +84,7 @@ data class ChatMessage(
     val searchSummary: String = "",
     val messageId: Int? = null,
     val parentId: Int? = null,
+    val regenerateMessageId: Int? = null,
     val feedback: String? = null,
     val status: String = "FINISHED",
     val toolEvents: List<AgentToolEvent> = emptyList(),
@@ -99,7 +100,8 @@ fun MessageBubble(
     onContinue: (() -> Unit)? = null,
     onResume: (() -> Unit)? = null,
     onEdit: (() -> Unit)? = null,
-    onFeedback: ((String?) -> Unit)? = null
+    isSpeaking: Boolean = false,
+    onToggleSpeak: (() -> Unit)? = null
 ) {
     val du = MaterialTheme.deepUpgrade
     @Suppress("DEPRECATION")
@@ -115,7 +117,10 @@ fun MessageBubble(
         launch { revealOffset.animateTo(0f, spec) }
     }
 
-    var expandedBlockKeys by rememberSaveable(message.messageId, message.fromUser) { mutableStateOf("") }
+    var expandedBlockKeys by rememberSaveable(
+        message.regenerateMessageId ?: message.messageId,
+        message.fromUser
+    ) { mutableStateOf("") }
     fun isBlockExpanded(key: String): Boolean =
         expandedBlockKeys.split(',').any { it == key }
     fun toggleBlock(key: String) {
@@ -207,14 +212,14 @@ fun MessageBubble(
                 ) {
                     MessageActionIcon(
                         icon = if (copied) AppIcons.Check else AppIcons.Copy,
-                        description = "Копировать",
+                        description = tr("Копировать", "Copy"),
                         tint = if (copied) du.accentOk else du.textDim,
                         onClick = ::copyMessageText
                     )
                     onEdit?.let {
                         MessageActionIcon(
                             icon = AppIcons.Edit,
-                            description = "Изменить",
+                            description = tr("Изменить", "Edit"),
                             tint = du.textDim,
                             onClick = it
                         )
@@ -227,9 +232,10 @@ fun MessageBubble(
                 message.blocks,
                 message.thinking,
                 message.searchSummary,
+                message.toolEvents,
                 message.text
             ) {
-                if (message.blocks.isNotEmpty()) {
+                val base = if (message.blocks.isNotEmpty()) {
                     message.blocks
                 } else {
                     buildList {
@@ -238,8 +244,21 @@ fun MessageBubble(
                         if (message.text.isNotBlank()) add(ChatStreamBlock(ChatBlockType.RESPONSE, message.text))
                     }
                 }
+                if (message.toolEvents.isEmpty() || base.any { it.type == ChatBlockType.TOOL }) {
+                    base
+                } else {
+                    val toolBlocks = message.toolEvents.map { ev ->
+                        ChatStreamBlock(ChatBlockType.TOOL, "", toolEvent = ev)
+                    }
+                    val firstRespIdx = base.indexOfFirst { it.type == ChatBlockType.RESPONSE }
+                    if (firstRespIdx >= 0) {
+                        base.subList(0, firstRespIdx) + toolBlocks + base.subList(firstRespIdx, base.size)
+                    } else {
+                        base + toolBlocks
+                    }
+                }
             }
-            val hasAnyContent = renderedBlocks.any { it.text.isNotBlank() } ||
+            val hasAnyContent = renderedBlocks.any { it.text.isNotBlank() || it.toolEvent != null } ||
                 message.toolEvents.isNotEmpty() ||
                 message.text.isNotBlank()
             val waitingForStream = isStreaming && !hasAnyContent
@@ -255,50 +274,33 @@ fun MessageBubble(
                     label = "streamStageTransition"
                 ) { isWaiting ->
                     if (isWaiting) {
-                        StencilProcessingLabel(text = "Обработка...")
+                        StencilProcessingLabel(text = tr("Обработка...", "Thinking..."))
                     } else {
                         val lastResponseIdx = renderedBlocks.indexOfLast { it.type == ChatBlockType.RESPONSE }
-                        val firstResponseIdx = renderedBlocks.indexOfFirst { it.type == ChatBlockType.RESPONSE }
                         val timelineItems = remember(renderedBlocks) { groupTimelineBlocks(renderedBlocks) }
-                        var toolsRendered = false
 
                         Column(modifier = Modifier.fillMaxWidth()) {
                             timelineItems.forEachIndexed { itemIdx, item ->
-                                val showToolsHere = message.toolEvents.isNotEmpty() &&
-                                    !toolsRendered &&
-                                    item is TimelineItem.Response &&
-                                    item.blockIndex == firstResponseIdx
-                                if (showToolsHere) {
-                                    toolsRendered = true
-                                    if (itemIdx > 0) Spacer(Modifier.height(6.dp))
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        message.toolEvents.forEach { ev ->
-                                            ToolEventCard(ev)
-                                        }
-                                    }
-                                    Spacer(Modifier.height(6.dp))
-                                } else if (itemIdx > 0) {
+                                if (itemIdx > 0) {
                                     Spacer(Modifier.height(6.dp))
                                 }
 
                                 when (item) {
                                     is TimelineItem.SingleProcess -> {
-                                        val icon = processBlockIcon(item.block.type)
-                                        val title = processBlockTitle(item.block.type)
+                                        val icon = processBlockIcon(item.block)
+                                        val title = processBlockTitle(item.block)
                                         val key = "proc_${item.blockIndex}"
+                                        val canExpand = processBlockCanExpand(item.block)
+                                        val iconTint = processBlockIconTint(item.block)
                                         CompactDisclosureBlock(
                                             icon = icon,
                                             title = title,
                                             expanded = isBlockExpanded(key),
-                                            onToggle = { toggleBlock(key) }
+                                            onToggle = { toggleBlock(key) },
+                                            iconTint = iconTint,
+                                            expandable = canExpand
                                         ) {
-                                            SelectionContainer {
-                                                Text(
-                                                    text = item.block.text,
-                                                    color = du.textMuted,
-                                                    style = MaterialTheme.typography.bodySmall
-                                                )
-                                            }
+                                            ProcessBlockBody(item.block)
                                         }
                                     }
                                     is TimelineItem.WorkGroup -> {
@@ -307,39 +309,40 @@ fun MessageBubble(
                                         val searchTotal = item.entries.count { it.block.type == ChatBlockType.SEARCH }
                                         var thinkOrdinal = 0
                                         var searchOrdinal = 0
+                                        val hasFailure = item.entries.any { it.block.toolEvent?.ok == false }
                                         CompactDisclosureBlock(
                                             icon = AppIcons.Work,
-                                            title = "Работа",
+                                            title = tr("Работа", "Work"),
                                             expanded = isBlockExpanded(groupKey),
-                                            onToggle = { toggleBlock(groupKey) }
+                                            onToggle = { toggleBlock(groupKey) },
+                                            iconTint = if (hasFailure) du.accentDanger else du.textDim
                                         ) {
                                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 item.entries.forEach { entry ->
                                                     val childTitle = when (entry.block.type) {
                                                         ChatBlockType.THINK -> {
                                                             thinkOrdinal++
-                                                            if (thinkTotal > 1) "Рассуждение $thinkOrdinal" else "Рассуждение"
+                                                            val base = tr("Рассуждение", "Thinking")
+                                                            if (thinkTotal > 1) "$base $thinkOrdinal" else base
                                                         }
                                                         ChatBlockType.SEARCH -> {
                                                             searchOrdinal++
-                                                            if (searchTotal > 1) "Поиск $searchOrdinal" else "Поиск"
+                                                            val base = tr("Поиск", "Search")
+                                                            if (searchTotal > 1) "$base $searchOrdinal" else base
                                                         }
+                                                        ChatBlockType.TOOL -> buildToolTitle(entry.block.toolEvent)
                                                         ChatBlockType.RESPONSE -> ""
                                                     }
                                                     val childKey = "proc_${entry.blockIndex}"
                                                     CompactDisclosureBlock(
-                                                        icon = processBlockIcon(entry.block.type),
+                                                        icon = processBlockIcon(entry.block),
                                                         title = childTitle,
                                                         expanded = isBlockExpanded(childKey),
-                                                        onToggle = { toggleBlock(childKey) }
+                                                        onToggle = { toggleBlock(childKey) },
+                                                        iconTint = processBlockIconTint(entry.block),
+                                                        expandable = processBlockCanExpand(entry.block)
                                                     ) {
-                                                        SelectionContainer {
-                                                            Text(
-                                                                text = entry.block.text,
-                                                                color = du.textMuted,
-                                                                style = MaterialTheme.typography.bodySmall
-                                                            )
-                                                        }
+                                                        ProcessBlockBody(entry.block)
                                                     }
                                                 }
                                             }
@@ -354,15 +357,6 @@ fun MessageBubble(
                                                 MarkdownContent(text = item.block.text, isStreaming = false)
                                             }
                                         }
-                                    }
-                                }
-                            }
-
-                            if (message.toolEvents.isNotEmpty() && !toolsRendered) {
-                                if (timelineItems.isNotEmpty()) Spacer(Modifier.height(6.dp))
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    message.toolEvents.forEach { ev ->
-                                        ToolEventCard(ev)
                                     }
                                 }
                             }
@@ -382,14 +376,14 @@ fun MessageBubble(
                     ) {
                         MessageActionIcon(
                             icon = if (copied) AppIcons.Check else AppIcons.Copy,
-                            description = "Копировать",
+                            description = tr("Копировать", "Copy"),
                             tint = if (copied) du.accentOk else du.textDim,
                             onClick = ::copyMessageText
                         )
                         onRegenerate?.let {
                             MessageActionIcon(
                                 icon = AppIcons.Refresh,
-                                description = "Повторить",
+                                description = tr("Повторить", "Regenerate"),
                                 tint = du.textDim,
                                 onClick = it
                             )
@@ -398,7 +392,7 @@ fun MessageBubble(
                             onContinue?.let {
                                 MessageActionIcon(
                                     icon = AppIcons.Play,
-                                    description = "Продолжить",
+                                    description = tr("Продолжить", "Continue"),
                                     tint = du.textDim,
                                     onClick = it
                                 )
@@ -407,7 +401,7 @@ fun MessageBubble(
                         onResume?.let {
                             MessageActionIcon(
                                 icon = AppIcons.Play,
-                                description = "Докачать",
+                                description = tr("Докачать", "Resume"),
                                 tint = du.accentWarn,
                                 onClick = it
                             )
@@ -415,20 +409,16 @@ fun MessageBubble(
 
                         Spacer(Modifier.weight(1f))
 
-                        onFeedback?.let { sendFeedback ->
-                            val liked = message.feedback == "LIKE"
-                            val disliked = message.feedback == "DISLIKE"
+                        onToggleSpeak?.let { toggleSpeak ->
                             MessageActionIcon(
-                                icon = AppIcons.ThumbUp,
-                                description = "Нравится",
-                                tint = if (liked) du.textPrimary else du.textDim,
-                                onClick = { sendFeedback(if (liked) null else "LIKE") }
-                            )
-                            MessageActionIcon(
-                                icon = AppIcons.ThumbDown,
-                                description = "Не нравится",
-                                tint = if (disliked) du.accentDanger else du.textDim,
-                                onClick = { sendFeedback(if (disliked) null else "DISLIKE") }
+                                icon = if (isSpeaking) AppIcons.Stop else AppIcons.VolumeUp,
+                                description = if (isSpeaking) {
+                                    tr("Остановить озвучку", "Stop audio")
+                                } else {
+                                    tr("Озвучить", "Speak")
+                                },
+                                tint = if (isSpeaking) du.textPrimary else du.textDim,
+                                onClick = toggleSpeak
                             )
                         }
                     }
@@ -524,96 +514,6 @@ private fun MessageActionIcon(
     }
 }
 
-@Composable
-private fun ToolEventCard(event: AgentToolEvent) {
-    val du = MaterialTheme.deepUpgrade
-    val easeOut = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
-    var expanded by remember { mutableStateOf(false) }
-    val arrowRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(220, easing = easeOut),
-        label = "toolExpand"
-    )
-    val statusColor = when {
-        event.running -> du.textMuted
-        event.ok -> du.accentOk
-        else -> du.accentDanger
-    }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
-        color = du.bgSurface,
-        border = BorderStroke(1.dp, du.borderSubtle)
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = event.detail.isNotBlank()) { expanded = !expanded },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = AppIcons.Terminal,
-                    contentDescription = null,
-                    tint = statusColor,
-                    modifier = Modifier.size(14.dp)
-                )
-                Text(
-                    text = event.title,
-                    color = du.textPrimary,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = event.summary,
-                    color = statusColor,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                if (event.detail.isNotBlank()) {
-                    Icon(
-                        imageVector = AppIcons.ExpandMore,
-                        contentDescription = null,
-                        tint = du.textMuted,
-                        modifier = Modifier.size(14.dp).rotate(arrowRotation)
-                    )
-                }
-            }
-            AnimatedVisibility(
-                visible = expanded && event.detail.isNotBlank(),
-                enter = fadeIn(tween(200, easing = easeOut)) + expandVertically(tween(220, easing = easeOut)),
-                exit = fadeOut(tween(140, easing = easeOut)) + shrinkVertically(tween(160, easing = easeOut))
-            ) {
-                Column {
-                    Spacer(Modifier.height(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(ThemeTokens.RadiusSm),
-                        color = du.bgCode,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        SelectionContainer {
-                            Text(
-                                text = event.detail,
-                                color = du.textMuted,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                                modifier = Modifier.padding(8.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 internal data class IndexedProcessBlock(
     val blockIndex: Int,
     val block: ChatStreamBlock
@@ -643,7 +543,8 @@ internal fun groupTimelineBlocks(blocks: List<ChatStreamBlock>): List<TimelineIt
 
     blocks.forEachIndexed { idx, block ->
         when (block.type) {
-            ChatBlockType.THINK, ChatBlockType.SEARCH -> pendingProcess += IndexedProcessBlock(idx, block)
+            ChatBlockType.THINK, ChatBlockType.SEARCH, ChatBlockType.TOOL ->
+                pendingProcess += IndexedProcessBlock(idx, block)
             ChatBlockType.RESPONSE -> {
                 flushProcess()
                 out += TimelineItem.Response(idx, block)
@@ -654,16 +555,82 @@ internal fun groupTimelineBlocks(blocks: List<ChatStreamBlock>): List<TimelineIt
     return out
 }
 
-private fun processBlockIcon(type: ChatBlockType): ImageVector = when (type) {
+private fun processBlockIcon(block: ChatStreamBlock): ImageVector = when (block.type) {
     ChatBlockType.THINK -> AppIcons.Think
     ChatBlockType.SEARCH -> AppIcons.Globe
+    ChatBlockType.TOOL -> resolveToolIcon(block.toolEvent)
     ChatBlockType.RESPONSE -> AppIcons.Work
 }
 
-private fun processBlockTitle(type: ChatBlockType): String = when (type) {
-    ChatBlockType.THINK -> "Рассуждение"
-    ChatBlockType.SEARCH -> "Поиск"
+private fun resolveToolIcon(event: AgentToolEvent?): ImageVector {
+    if (event == null) return AppIcons.Terminal
+    SvgIconParser.toImageVector(event.iconSvg)?.let { return it }
+    val tool = event.tool
+    return when {
+        tool.startsWith("memory.") -> AppIcons.Think
+        tool == "read" || tool == "write" || tool == "edit" -> AppIcons.FileDoc
+        '.' in tool -> AppIcons.Connectors
+        else -> AppIcons.Terminal
+    }
+}
+
+private fun processBlockTitle(block: ChatStreamBlock): String = when (block.type) {
+    ChatBlockType.THINK -> AppI18n.s("Рассуждение", "Thinking")
+    ChatBlockType.SEARCH -> AppI18n.s("Поиск", "Search")
+    ChatBlockType.TOOL -> buildToolTitle(block.toolEvent)
     ChatBlockType.RESPONSE -> ""
+}
+
+private fun buildToolTitle(event: AgentToolEvent?): String {
+    if (event == null) return AppI18n.s("Инструмент", "Tool")
+    return when {
+        event.running -> "${event.title} · ${AppI18n.s("выполняется…", "running…")}"
+        !event.ok -> "${event.title} · ${event.summary.ifBlank { AppI18n.s("ошибка", "error") }}"
+        else -> event.title
+    }
+}
+
+private fun processBlockCanExpand(block: ChatStreamBlock): Boolean = when (block.type) {
+    ChatBlockType.TOOL -> block.toolEvent?.detail?.isNotBlank() == true
+    ChatBlockType.THINK, ChatBlockType.SEARCH -> block.text.isNotBlank()
+    ChatBlockType.RESPONSE -> false
+}
+
+@Composable
+private fun processBlockIconTint(block: ChatStreamBlock): Color {
+    val du = MaterialTheme.deepUpgrade
+    return if (block.type == ChatBlockType.TOOL && block.toolEvent?.ok == false) {
+        du.accentDanger
+    } else {
+        du.textDim
+    }
+}
+
+@Composable
+private fun ProcessBlockBody(block: ChatStreamBlock) {
+    val du = MaterialTheme.deepUpgrade
+    if (block.type == ChatBlockType.TOOL) {
+        val detail = block.toolEvent?.detail.orEmpty()
+        if (detail.isNotBlank()) {
+            SelectionContainer {
+                Text(
+                    text = detail,
+                    color = du.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+            }
+        }
+    } else {
+        SelectionContainer {
+            Text(
+                text = block.text,
+                color = du.textMuted,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
 }
 
 @Composable
@@ -672,10 +639,13 @@ private fun CompactDisclosureBlock(
     title: String,
     expanded: Boolean,
     onToggle: () -> Unit,
+    iconTint: Color = Color.Unspecified,
+    expandable: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
     val easeOut = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+    val resolvedIconTint = if (iconTint == Color.Unspecified) du.textDim else iconTint
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = tween(220, easing = easeOut),
@@ -685,7 +655,7 @@ private fun CompactDisclosureBlock(
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
-                .clickable(onClick = onToggle)
+                .clickable(enabled = expandable, onClick = onToggle)
                 .padding(vertical = 4.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -693,7 +663,7 @@ private fun CompactDisclosureBlock(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = du.textDim,
+                tint = resolvedIconTint,
                 modifier = Modifier.size(14.dp)
             )
             Text(
@@ -702,17 +672,20 @@ private fun CompactDisclosureBlock(
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                softWrap = false
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
-            Icon(
-                imageVector = AppIcons.ExpandMore,
-                contentDescription = title,
-                tint = du.textDim,
-                modifier = Modifier.size(13.dp).rotate(arrowRotation)
-            )
+            if (expandable) {
+                Icon(
+                    imageVector = AppIcons.ExpandMore,
+                    contentDescription = title,
+                    tint = du.textDim,
+                    modifier = Modifier.size(13.dp).rotate(arrowRotation)
+                )
+            }
         }
         AnimatedVisibility(
-            visible = expanded,
+            visible = expanded && expandable,
             enter = fadeIn(tween(200, easing = easeOut)) + expandVertically(tween(240, easing = easeOut)),
             exit = fadeOut(tween(150, easing = easeOut)) + shrinkVertically(tween(180, easing = easeOut))
         ) {

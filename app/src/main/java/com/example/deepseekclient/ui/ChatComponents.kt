@@ -120,33 +120,47 @@ import kotlin.math.roundToInt
 
 data class StarterPromptItem(val label: String, val prompt: String)
 
-val DeepUpgradeStarterPrompts = listOf(
+@Composable
+fun deepUpgradeStarterPrompts(): List<StarterPromptItem> = listOf(
     StarterPromptItem(
-        label = "Разобрать и улучшить код",
-        prompt = "Разбери этот код, найди узкие места и предложи чистый рефакторинг:\n\n"
+        label = tr("Разобрать и улучшить код", "Review & improve code"),
+        prompt = tr(
+            "Разбери этот код, найди узкие места и предложи чистый рефакторинг:\n\n",
+            "Review this code, spot bottlenecks, and suggest a clean refactoring:\n\n"
+        )
     ),
     StarterPromptItem(
-        label = "Сравнить варианты",
-        prompt = "Сравни два подхода в таблице с плюсами, минусами и итоговой рекомендацией: "
+        label = tr("Сравнить варианты", "Compare options"),
+        prompt = tr(
+            "Сравни два подхода в таблице с плюсами, минусами и итоговой рекомендацией: ",
+            "Compare these two approaches in a table with pros, cons, and a recommendation: "
+        )
     ),
     StarterPromptItem(
-        label = "Составить пошаговый план",
-        prompt = "Составь чёткий пошаговый план действий для задачи: "
+        label = tr("Составить пошаговый план", "Step-by-step plan"),
+        prompt = tr(
+            "Составь чёткий пошаговый план действий для задачи: ",
+            "Create a clear step-by-step action plan for: "
+        )
     ),
     StarterPromptItem(
-        label = "Объяснить простыми словами",
-        prompt = "Объясни простыми словами и на коротком примере, как работает "
+        label = tr("Объяснить простыми словами", "Explain simply"),
+        prompt = tr(
+            "Объясни простыми словами и на коротком примере, как работает ",
+            "Explain simply with a short example how this works: "
+        )
     )
 )
 
-private val RotatingComposerPrompts = listOf(
-    "Спросите что угодно…",
-    "Разбери код и найди, что можно упростить…",
-    "Сравни два решения по плюсам, минусам и рискам…",
-    "Напиши рабочий скрипт без заглушек для задачи…",
-    "Объясни простыми словами, как это устроено внутри…",
-    "Составь чёткий план действий по шагам…",
-    "Найди ошибку в логе и предложи минимальный фикс…"
+@Composable
+private fun rotatingComposerPrompts(): List<String> = listOf(
+    tr("Спросите что угодно…", "Ask anything…"),
+    tr("Разбери код и найди, что можно упростить…", "Review code and find what to simplify…"),
+    tr("Сравни два решения по плюсам, минусам и рискам…", "Compare two solutions by pros, cons, and risks…"),
+    tr("Напиши рабочий скрипт без заглушек для задачи…", "Write a working script without placeholders for…"),
+    tr("Объясни простыми словами, как это устроено внутри…", "Explain clearly how this works under the hood…"),
+    tr("Составь чёткий план действий по шагам…", "Draft a clear step-by-step plan…"),
+    tr("Найди ошибку в логе и предложи минимальный фикс…", "Find the bug in this log and suggest a minimal fix…")
 )
 
 @Immutable
@@ -217,17 +231,18 @@ fun ChatDrawerContent(
     } else {
         sessions.filter { sessionWorkspaceMap[it.id] == activeWorkspaceId }
     }
+    val untitled = tr("Без названия", "Untitled")
     val filtered = if (q.isEmpty()) {
         scopedSessions
     } else {
         scopedSessions
             .filter { item ->
-                val titleHit = (item.title ?: "Без названия").contains(q, ignoreCase = true) ||
+                val titleHit = (item.title ?: untitled).contains(q, ignoreCase = true) ||
                     item.id.contains(q, ignoreCase = true)
                 titleHit || searchMatches.containsKey(item.id)
             }
             .sortedByDescending { item ->
-                val titleHit = (item.title ?: "Без названия").contains(q, ignoreCase = true)
+                val titleHit = (item.title ?: untitled).contains(q, ignoreCase = true)
                 val msgHits = searchMatches[item.id]?.matchCount ?: 0
                 (if (titleHit) 10_000 else 0) + msgHits
             }
@@ -266,7 +281,7 @@ fun ChatDrawerContent(
                 ) {
                     Icon(
                         imageVector = AppIcons.Add,
-                        contentDescription = "Новый чат",
+                        contentDescription = tr("Новый чат", "New chat"),
                         tint = du.textMuted,
                         modifier = Modifier.size(18.dp).rotate(animatedPlusAngle)
                     )
@@ -293,7 +308,7 @@ fun ChatDrawerContent(
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Поиск по чатам и сообщениям",
+                                text = tr("Поиск по чатам и сообщениям", "Search chats & messages"),
                                 color = du.textDim,
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -316,7 +331,7 @@ fun ChatDrawerContent(
                     ) {
                         Icon(
                             imageVector = AppIcons.Close,
-                            contentDescription = "Очистить поиск",
+                            contentDescription = tr("Очистить поиск", "Clear search"),
                             tint = du.textDim,
                             modifier = Modifier.size(14.dp).clickable { searchQuery = "" }
                         )
@@ -355,13 +370,13 @@ fun ChatDrawerContent(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Коннекторы",
+                            text = tr("Коннекторы", "Connectors"),
                             color = du.textPrimary,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Сервисы и инструменты",
+                            text = tr("Сервисы и инструменты", "Services and tools"),
                             color = du.textMuted,
                             style = MaterialTheme.typography.labelMedium
                         )
@@ -409,7 +424,7 @@ fun ChatDrawerContent(
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = "Пространства",
+                        text = tr("Пространства", "Workspaces"),
                         color = du.textMuted,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium
@@ -430,12 +445,12 @@ fun ChatDrawerContent(
                     ) {
                         Icon(
                             imageVector = AppIcons.Add,
-                            contentDescription = "Создать пространство",
+                            contentDescription = tr("Создать пространство", "Create workspace"),
                             tint = du.textBody,
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
-                            text = "Создать",
+                            text = tr("Создать", "New"),
                             color = du.textBody,
                             style = MaterialTheme.typography.labelSmall
                         )
@@ -462,7 +477,7 @@ fun ChatDrawerContent(
                         .clickable { onSelectWorkspace(null) }
                 ) {
                     Text(
-                        text = "Общее",
+                        text = tr("Общее", "General"),
                         color = if (generalSelected) du.textPrimary else du.textMuted,
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
@@ -500,7 +515,7 @@ fun ChatDrawerContent(
                             if (selected) {
                                 Icon(
                                     imageVector = AppIcons.Settings,
-                                    contentDescription = "Настроить пространство",
+                                    contentDescription = tr("Настроить пространство", "Configure workspace"),
                                     tint = du.textMuted,
                                     modifier = Modifier
                                         .size(12.dp)
@@ -522,7 +537,7 @@ fun ChatDrawerContent(
                 Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                     if (indexingSearch && q.length >= 2) {
                         Text(
-                            text = "Поиск по сообщениям…",
+                            text = tr("Поиск по сообщениям…", "Searching messages…"),
                             color = du.textDim,
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
@@ -551,7 +566,7 @@ fun ChatDrawerContent(
                 if (filtered.isEmpty() && !loading && !indexingSearch) {
                     item {
                         Text(
-                            text = if (searchQuery.isBlank()) "История диалогов пуста" else "Ничего не найдено",
+                            text = if (searchQuery.isBlank()) tr("История диалогов пуста", "No chats yet") else tr("Ничего не найдено", "Nothing found"),
                             color = du.textDim,
                             style = MaterialTheme.typography.bodySmall,
                             textAlign = TextAlign.Center,
@@ -580,7 +595,7 @@ fun ChatDrawerContent(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = item.title ?: "Без названия",
+                                text = item.title ?: untitled,
                                 color = if (isActive) du.textPrimary else du.textMuted,
                                 fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
                                 style = MaterialTheme.typography.bodySmall,
@@ -602,14 +617,14 @@ fun ChatDrawerContent(
                             ) {
                                 Icon(
                                     imageVector = AppIcons.Delete,
-                                    contentDescription = "Удалить чат",
+                                    contentDescription = tr("Удалить чат", "Delete chat"),
                                     tint = du.textDim,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
                         }
                         if (match != null) {
-                            val prefix = if (match.fromUser) "Вы: " else "Ответ: "
+                            val prefix = if (match.fromUser) tr("Вы: ", "You: ") else tr("Ответ: ", "Reply: ")
                             Text(
                                 text = buildHighlightedSnippet(prefix, match.snippet, q, du.textPrimary),
                                 color = du.textDim,
@@ -629,7 +644,7 @@ fun ChatDrawerContent(
                             border = BorderStroke(1.dp, du.borderDefault),
                             modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                         ) {
-                            Text("Показать ещё", color = du.textBody, style = MaterialTheme.typography.labelMedium)
+                            Text(tr("Показать ещё", "Load more"), color = du.textBody, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -665,7 +680,7 @@ fun ChatDrawerContent(
                         )
                     }
                     Text(
-                        text = accountLabel?.ifBlank { null } ?: "Аккаунт",
+                        text = accountLabel?.ifBlank { null } ?: tr("Аккаунт", "Account"),
                         color = du.textBody,
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
@@ -697,13 +712,13 @@ fun ChatDrawerContent(
                     ) {
                         Icon(
                             imageVector = AppIcons.Sun,
-                            contentDescription = "Светлая тема",
+                            contentDescription = tr("Светлая тема", "Light theme"),
                             tint = du.textMuted,
                             modifier = Modifier.fillMaxSize().alpha(sunAlpha)
                         )
                         Icon(
                             imageVector = AppIcons.Moon,
-                            contentDescription = "Тёмная тема",
+                            contentDescription = tr("Тёмная тема", "Dark theme"),
                             tint = du.textMuted,
                             modifier = Modifier.fillMaxSize().alpha(moonAlpha)
                         )
@@ -716,7 +731,7 @@ fun ChatDrawerContent(
                 ) {
                     Icon(
                         imageVector = AppIcons.Settings,
-                        contentDescription = "Настройки",
+                        contentDescription = tr("Настройки", "Settings"),
                         tint = du.textMuted,
                         modifier = Modifier.size(16.dp)
                     )
@@ -728,7 +743,7 @@ fun ChatDrawerContent(
                 ) {
                     Icon(
                         imageVector = AppIcons.Logout,
-                        contentDescription = "Выйти",
+                        contentDescription = tr("Выйти", "Sign out"),
                         tint = du.textMuted,
                         modifier = Modifier.size(16.dp)
                     )
@@ -752,8 +767,9 @@ fun TopUsageBadge(usage: UsageMetrics) {
         else -> "${pctValue.roundToInt()}%"
     }
     val tokensPart = if (usage.totalTokens > 0L) " · ${formatCompactTokens(usage.totalTokens)}" else ""
+    val tpsUnit = tr("т/с", "t/s")
     val speedPart = usage.tokensPerSecond?.takeIf { it > 0.1f }?.let {
-        " · ${((it * 10f).roundToInt() / 10f)} т/с"
+        " · ${((it * 10f).roundToInt() / 10f)} $tpsUnit"
     }.orEmpty()
     var detailsOpen by remember { mutableStateOf(false) }
 
@@ -801,18 +817,18 @@ fun TopUsageBadge(usage: UsageMetrics) {
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                UsageDetailLine(label = "Контекст", value = pctText, valueColor = if (isWarn) du.accentWarn else du.textPrimary)
-                UsageDetailLine(label = "Всего токенов", value = "${usage.totalTokens}", valueColor = du.textPrimary)
+                UsageDetailLine(label = tr("Контекст", "Context"), value = pctText, valueColor = if (isWarn) du.accentWarn else du.textPrimary)
+                UsageDetailLine(label = tr("Всего токенов", "Total tokens"), value = "${usage.totalTokens}", valueColor = du.textPrimary)
                 if (usage.inputTokens > 0L) {
-                    UsageDetailLine(label = "Вход", value = "${usage.inputTokens}", valueColor = du.textMuted)
+                    UsageDetailLine(label = tr("Вход", "Input"), value = "${usage.inputTokens}", valueColor = du.textMuted)
                 }
                 if (usage.outputTokens > 0L) {
-                    UsageDetailLine(label = "Выход", value = "${usage.outputTokens}", valueColor = du.textMuted)
+                    UsageDetailLine(label = tr("Выход", "Output"), value = "${usage.outputTokens}", valueColor = du.textMuted)
                 }
                 usage.tokensPerSecond?.takeIf { it > 0.1f }?.let { spd ->
                     UsageDetailLine(
-                        label = "Скорость",
-                        value = "${((spd * 10f).roundToInt() / 10f)} т/с",
+                        label = tr("Скорость", "Speed"),
+                        value = "${((spd * 10f).roundToInt() / 10f)} $tpsUnit",
                         valueColor = du.textMuted
                     )
                 }
@@ -844,17 +860,18 @@ private fun UsageDetailLine(label: String, value: String, valueColor: androidx.c
 }
 
 private fun formatCompactTokens(tokens: Long): String {
+    val suffix = AppI18n.s("т", "t")
     return when {
-        tokens < 1_000L -> "$tokens т"
+        tokens < 1_000L -> "$tokens $suffix"
         tokens < 1_000_000L -> {
             val k = (tokens / 100f).roundToInt() / 10f
             val str = if (k % 1f == 0f) k.toInt().toString() else k.toString()
-            "${str}K т"
+            "${str}K $suffix"
         }
         else -> {
             val m = (tokens / 100_000f).roundToInt() / 10f
             val str = if (m % 1f == 0f) m.toInt().toString() else m.toString()
-            "${str}M т"
+            "${str}M $suffix"
         }
     }
 }
@@ -870,8 +887,9 @@ fun EmptyChatStage(
     val titleY = remember { Animatable(10f) }
     val subAlpha = remember { Animatable(0f) }
     val subY = remember { Animatable(10f) }
-    val pillAlphas = remember { List(DeepUpgradeStarterPrompts.size) { Animatable(0f) } }
-    val pillYs = remember { List(DeepUpgradeStarterPrompts.size) { Animatable(10f) } }
+    val starters = deepUpgradeStarterPrompts()
+    val pillAlphas = remember { List(starters.size) { Animatable(0f) } }
+    val pillYs = remember { List(starters.size) { Animatable(10f) } }
 
     LaunchedEffect(Unit) {
         val easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
@@ -889,7 +907,7 @@ fun EmptyChatStage(
             delay(45)
             subY.animateTo(0f, tween(340, easing = easing))
         }
-        DeepUpgradeStarterPrompts.indices.forEach { idx ->
+        starters.indices.forEach { idx ->
             val delayMs = 80 + idx * 35
             launch {
                 delay(delayMs.toLong())
@@ -910,7 +928,7 @@ fun EmptyChatStage(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "Чем помочь?",
+            text = tr("Чем помочь?", "How can I help?"),
             color = du.textPrimary,
             style = MaterialTheme.typography.titleLarge,
             textAlign = TextAlign.Center,
@@ -920,7 +938,10 @@ fun EmptyChatStage(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Спрашивайте, разбирайте код или включайте глубокий анализ и поиск.",
+            text = tr(
+                "Спрашивайте, разбирайте код или включайте глубокий анализ и поиск.",
+                "Ask anything, inspect code, or enable deep reasoning and search."
+            ),
             color = du.textMuted,
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center,
@@ -933,7 +954,7 @@ fun EmptyChatStage(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            DeepUpgradeStarterPrompts.forEachIndexed { idx, item ->
+            starters.forEachIndexed { idx, item ->
                 Surface(
                     shape = RoundedCornerShape(ThemeTokens.RadiusPill),
                     color = du.bgSurface,
@@ -981,11 +1002,12 @@ fun DeepUpgradeComposer(
     var focused by remember { mutableStateOf(false) }
     var placeholderIdx by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(prompt.isEmpty()) {
+    val placeholders = rotatingComposerPrompts()
+    LaunchedEffect(prompt.isEmpty(), placeholders.size) {
         if (prompt.isNotEmpty()) return@LaunchedEffect
         while (true) {
             delay(5000)
-            placeholderIdx = (placeholderIdx + 1) % RotatingComposerPrompts.size
+            placeholderIdx = (placeholderIdx + 1) % placeholders.size
         }
     }
 
@@ -1049,7 +1071,7 @@ fun DeepUpgradeComposer(
                             label = "composerPlaceholder"
                         ) { idx ->
                             Text(
-                                text = RotatingComposerPrompts[idx],
+                                text = placeholders[idx % placeholders.size],
                                 color = du.textDim,
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
@@ -1086,7 +1108,7 @@ fun DeepUpgradeComposer(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = AppIcons.Add,
-                                contentDescription = "Прикрепить",
+                                contentDescription = tr("Прикрепить", "Attach"),
                                 tint = du.textMuted,
                                 modifier = Modifier.size(15.dp)
                             )
@@ -1101,19 +1123,19 @@ fun DeepUpgradeComposer(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ComposerModePill(
-                            label = "Агент",
+                            label = tr("Агент", "Agent"),
                             icon = AppIcons.Terminal,
                             active = agentEnabled,
                             onClick = onToggleAgent
                         )
                         ComposerModePill(
-                            label = "Анализ",
+                            label = tr("Анализ", "Think"),
                             icon = AppIcons.Think,
                             active = thinkingEnabled,
                             onClick = onToggleThinking
                         )
                         ComposerModePill(
-                            label = "Поиск",
+                            label = tr("Поиск", "Search"),
                             icon = AppIcons.Globe,
                             active = searchEnabled,
                             onClick = onToggleSearch
@@ -1154,19 +1176,19 @@ fun DeepUpgradeComposer(
                                 when (mode) {
                                     0 -> Icon(
                                         imageVector = AppIcons.VoiceLive,
-                                        contentDescription = "Голосовой режим",
+                                        contentDescription = tr("Голосовой режим", "Live voice"),
                                         tint = du.textPrimary,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     1 -> Icon(
                                         imageVector = AppIcons.Send,
-                                        contentDescription = "Отправить",
+                                        contentDescription = tr("Отправить", "Send"),
                                         tint = du.bgPage,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     else -> Icon(
                                         imageVector = AppIcons.Stop,
-                                        contentDescription = "Остановить",
+                                        contentDescription = tr("Остановить", "Stop"),
                                         tint = du.bgPage,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -1240,7 +1262,7 @@ private fun AttachmentPreviewCard(att: ChatAttachment, onRemove: () -> Unit) {
         ) {
             Icon(
                 imageVector = AppIcons.Close,
-                contentDescription = "Удалить",
+                contentDescription = tr("Удалить", "Remove"),
                 tint = du.textPrimary,
                 modifier = Modifier.size(11.dp)
             )
@@ -1284,7 +1306,7 @@ fun AttachMenuBottomSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Прикрепить",
+                text = tr("Прикрепить", "Attach"),
                 color = du.textPrimary,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
@@ -1295,7 +1317,7 @@ fun AttachMenuBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 AttachSheetTile(
-                    title = "Текст",
+                    title = tr("Текст", "Text"),
                     icon = AppIcons.TextDoc,
                     onClick = {
                         onDismiss()
@@ -1304,7 +1326,7 @@ fun AttachMenuBottomSheet(
                     modifier = Modifier.weight(1f)
                 )
                 AttachSheetTile(
-                    title = "Фото",
+                    title = tr("Фото", "Photo"),
                     icon = AppIcons.Photo,
                     onClick = {
                         onDismiss()
@@ -1313,7 +1335,7 @@ fun AttachMenuBottomSheet(
                     modifier = Modifier.weight(1f)
                 )
                 AttachSheetTile(
-                    title = "Файл",
+                    title = tr("Файл", "File"),
                     icon = AppIcons.Paperclip,
                     onClick = {
                         onDismiss()
@@ -1375,7 +1397,7 @@ fun TextAttachmentModal(
     var nameDraft by remember { mutableStateOf("snippet.txt") }
     var contentDraft by remember { mutableStateOf("") }
 
-    DeepUpgradeModal(title = "Прикрепить текст", onDismiss = onDismiss) {
+    DeepUpgradeModal(title = tr("Прикрепить текст", "Attach text"), onDismiss = onDismiss) {
         Surface(
             shape = RoundedCornerShape(ThemeTokens.RadiusMd),
             color = du.bgCode,
@@ -1383,7 +1405,7 @@ fun TextAttachmentModal(
             modifier = Modifier.fillMaxWidth()
         ) {
             Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                if (nameDraft.isEmpty()) Text("Имя файла", color = du.textDim, style = MaterialTheme.typography.bodySmall)
+                if (nameDraft.isEmpty()) Text(tr("Имя файла", "File name"), color = du.textDim, style = MaterialTheme.typography.bodySmall)
                 BasicTextField(
                     value = nameDraft,
                     onValueChange = { nameDraft = it },
@@ -1401,7 +1423,13 @@ fun TextAttachmentModal(
             modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp)
         ) {
             Box(modifier = Modifier.padding(12.dp)) {
-                if (contentDraft.isEmpty()) Text("Вставьте код, лог или длинный текст…", color = du.textDim, style = MaterialTheme.typography.bodySmall)
+                if (contentDraft.isEmpty()) {
+                    Text(
+                        tr("Вставьте код, лог или длинный текст…", "Paste code, log, or long text…"),
+                        color = du.textDim,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 BasicTextField(
                     value = contentDraft,
                     onValueChange = { contentDraft = it },
@@ -1416,9 +1444,9 @@ fun TextAttachmentModal(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ModalGhostButton("Отмена", onClick = onDismiss)
+            ModalGhostButton(tr("Отмена", "Cancel"), onClick = onDismiss)
             Spacer(Modifier.width(6.dp))
-            ModalPrimaryPill("Прикрепить", enabled = contentDraft.isNotBlank()) {
+            ModalPrimaryPill(tr("Прикрепить", "Attach"), enabled = contentDraft.isNotBlank()) {
                 onAttach(nameDraft, contentDraft)
             }
         }
@@ -1568,7 +1596,7 @@ fun ManualSessionDialog(
 ) {
     val du = MaterialTheme.deepUpgrade
     var draft by remember(initialId) { mutableStateOf(initialId) }
-    DeepUpgradeModal(title = "Открыть диалог по ID", onDismiss = onDismiss) {
+    DeepUpgradeModal(title = tr("Открыть диалог по ID", "Open chat by ID"), onDismiss = onDismiss) {
         Surface(
             shape = RoundedCornerShape(ThemeTokens.RadiusMd),
             color = du.bgCode,
@@ -1577,7 +1605,7 @@ fun ManualSessionDialog(
         ) {
             Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                 if (draft.isEmpty()) {
-                    Text("ID сессии", color = du.textDim, style = MaterialTheme.typography.bodyMedium)
+                    Text(tr("ID сессии", "Session ID"), color = du.textDim, style = MaterialTheme.typography.bodyMedium)
                 }
                 BasicTextField(
                     value = draft,
@@ -1594,9 +1622,9 @@ fun ManualSessionDialog(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ModalGhostButton("Отмена", onClick = onDismiss)
+            ModalGhostButton(tr("Отмена", "Cancel"), onClick = onDismiss)
             Spacer(Modifier.width(6.dp))
-            ModalPrimaryPill("Открыть", enabled = draft.isNotBlank()) { onOpen(draft.trim()) }
+            ModalPrimaryPill(tr("Открыть", "Open"), enabled = draft.isNotBlank()) { onOpen(draft.trim()) }
         }
     }
 }
@@ -1609,7 +1637,7 @@ fun EditMessageModal(
 ) {
     val du = MaterialTheme.deepUpgrade
     var draft by remember(initialText) { mutableStateOf(initialText) }
-    DeepUpgradeModal(title = "Изменить сообщение", onDismiss = onDismiss) {
+    DeepUpgradeModal(title = tr("Изменить сообщение", "Edit message"), onDismiss = onDismiss) {
         Surface(
             shape = RoundedCornerShape(ThemeTokens.RadiusMd),
             color = du.bgCode,
@@ -1630,9 +1658,9 @@ fun EditMessageModal(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ModalGhostButton("Отмена", onClick = onDismiss)
+            ModalGhostButton(tr("Отмена", "Cancel"), onClick = onDismiss)
             Spacer(Modifier.width(6.dp))
-            ModalPrimaryPill("Сохранить", enabled = draft.isNotBlank()) { onSave(draft.trim()) }
+            ModalPrimaryPill(tr("Сохранить", "Save"), enabled = draft.isNotBlank()) { onSave(draft.trim()) }
         }
     }
 }
@@ -1643,9 +1671,12 @@ fun ConfirmDeleteAllDialog(
     onDismiss: () -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
-    DeepUpgradeModal(title = "Удалить все диалоги", onDismiss = onDismiss) {
+    DeepUpgradeModal(title = tr("Удалить все диалоги", "Delete all chats"), onDismiss = onDismiss) {
         Text(
-            text = "Все сохранённые чаты в аккаунте будут удалены. Это действие нельзя отменить.",
+            text = tr(
+                "Все сохранённые чаты в аккаунте будут удалены. Это действие нельзя отменить.",
+                "All saved chats in this account will be deleted. This cannot be undone."
+            ),
             color = du.textMuted,
             style = MaterialTheme.typography.bodySmall
         )
@@ -1654,9 +1685,9 @@ fun ConfirmDeleteAllDialog(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ModalGhostButton("Отмена", onClick = onDismiss)
+            ModalGhostButton(tr("Отмена", "Cancel"), onClick = onDismiss)
             Spacer(Modifier.width(6.dp))
-            ModalGhostButton("Удалить все", color = du.accentDanger, onClick = onConfirm)
+            ModalGhostButton(tr("Удалить все", "Delete all"), color = du.accentDanger, onClick = onConfirm)
         }
     }
 }
@@ -1667,7 +1698,7 @@ fun ToolApprovalDialog(
     onDecision: (ToolApprovalDecision) -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
-    DeepUpgradeModal(title = "Команда агента", onDismiss = { onDecision(ToolApprovalDecision.DENY) }) {
+    DeepUpgradeModal(title = tr("Команда агента", "Agent command"), onDismiss = { onDecision(ToolApprovalDecision.DENY) }) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1722,16 +1753,16 @@ fun ToolApprovalDialog(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ModalGhostButton("Отклонить", color = du.accentDanger) {
+            ModalGhostButton(tr("Отклонить", "Deny"), color = du.accentDanger) {
                 onDecision(ToolApprovalDecision.DENY)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (approval.allowAlways) {
-                    ModalGhostButton("Всегда") {
+                    ModalGhostButton(tr("Всегда", "Always")) {
                         onDecision(ToolApprovalDecision.ALLOW_CHAT)
                     }
                 }
-                ModalPrimaryPill("Выполнить") {
+                ModalPrimaryPill(tr("Выполнить", "Run")) {
                     onDecision(ToolApprovalDecision.ALLOW_ONCE)
                 }
             }
@@ -1755,6 +1786,7 @@ fun DeepUpgradeSettingsScreen(
     initialFilePickerMode: String,
     initialCustomPickers: List<CustomPickerConfig>,
     initialUiScale: Float,
+    initialAppLanguage: AppLanguage = AppLanguage.SYSTEM,
     onSave: (
         autoApprove: Boolean,
         timeoutSec: Int,
@@ -1764,7 +1796,8 @@ fun DeepUpgradeSettingsScreen(
         photoMode: String,
         fileMode: String,
         pickers: List<CustomPickerConfig>,
-        uiScale: Float
+        uiScale: Float,
+        appLanguage: AppLanguage
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1773,6 +1806,7 @@ fun DeepUpgradeSettingsScreen(
     var autoApprove by remember(initialAutoApprove) { mutableStateOf(initialAutoApprove) }
     var timeoutDraft by remember(initialTimeoutSec) { mutableStateOf(initialTimeoutSec.toString()) }
     var uiScaleDraft by remember(initialUiScale) { mutableFloatStateOf(initialUiScale.coerceIn(0.80f, 1.25f)) }
+    var appLanguageDraft by remember(initialAppLanguage) { mutableStateOf(initialAppLanguage) }
 
     val presetLanguages = remember { listOf("", "Русский", "English") }
     var customLangMode by remember(initialLanguage) {
@@ -1809,19 +1843,19 @@ fun DeepUpgradeSettingsScreen(
                 ) {
                     Icon(
                         imageVector = AppIcons.ArrowBack,
-                        contentDescription = "Назад",
+                        contentDescription = tr("Назад", "Back"),
                         tint = du.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
                 Text(
-                    text = "Настройки",
+                    text = tr("Настройки", "Settings"),
                     color = du.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                ModalPrimaryPill("Сохранить") {
+                ModalPrimaryPill(tr("Сохранить", "Save")) {
                     val parsedTimeout = (timeoutDraft.toIntOrNull() ?: initialTimeoutSec).coerceIn(5, 600)
                     onSave(
                         autoApprove,
@@ -1832,7 +1866,8 @@ fun DeepUpgradeSettingsScreen(
                         photoModeDraft,
                         fileModeDraft,
                         customPickersDraft,
-                        uiScaleDraft
+                        uiScaleDraft,
+                        appLanguageDraft
                     )
                 }
             }
@@ -1847,9 +1882,9 @@ fun DeepUpgradeSettingsScreen(
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                SettingsTabPill("Основное", selected = activeTab == 0, modifier = Modifier.weight(1f)) { activeTab = 0 }
-                SettingsTabPill("Память", selected = activeTab == 1, modifier = Modifier.weight(1f)) { activeTab = 1 }
-                SettingsTabPill("Выбор", selected = activeTab == 2, modifier = Modifier.weight(1f)) { activeTab = 2 }
+                SettingsTabPill(tr("Основное", "General"), selected = activeTab == 0, modifier = Modifier.weight(1f)) { activeTab = 0 }
+                SettingsTabPill(tr("Память", "Memory"), selected = activeTab == 1, modifier = Modifier.weight(1f)) { activeTab = 1 }
+                SettingsTabPill(tr("Выбор", "Pickers"), selected = activeTab == 2, modifier = Modifier.weight(1f)) { activeTab = 2 }
             }
 
             HorizontalDivider(color = du.borderSubtle)
@@ -1875,6 +1910,37 @@ fun DeepUpgradeSettingsScreen(
             ) {
                 if (tab == 0) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = tr("Язык приложения", "App language"),
+                            color = du.textPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SettingsChoiceChip(
+                                label = tr("Системный", "System"),
+                                selected = appLanguageDraft == AppLanguage.SYSTEM,
+                                onClick = { appLanguageDraft = AppLanguage.SYSTEM }
+                            )
+                            SettingsChoiceChip(
+                                label = "Русский",
+                                selected = appLanguageDraft == AppLanguage.RU,
+                                onClick = { appLanguageDraft = AppLanguage.RU }
+                            )
+                            SettingsChoiceChip(
+                                label = "English",
+                                selected = appLanguageDraft == AppLanguage.EN,
+                                onClick = { appLanguageDraft = AppLanguage.EN }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = du.borderSubtle)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val scalePct = (uiScaleDraft * 100f).roundToInt()
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1883,19 +1949,22 @@ fun DeepUpgradeSettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Размер интерфейса",
+                                    text = tr("Размер интерфейса", "Interface scale"),
                                     color = du.textPrimary,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
-                                    text = "Масштаб текста, кнопок и отступов: $scalePct%",
+                                    text = tr(
+                                        "Масштаб текста, кнопок и отступов: $scalePct%",
+                                        "Scale of text, buttons, and spacing: $scalePct%"
+                                    ),
                                     color = du.textMuted,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
                             if (scalePct != 100) {
-                                ModalGhostButton("Сброс") { uiScaleDraft = 1.0f }
+                                ModalGhostButton(tr("Сброс", "Reset")) { uiScaleDraft = 1.0f }
                             }
                         }
                         FlowRow(
@@ -1943,13 +2012,16 @@ fun DeepUpgradeSettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Автоодобрение команд",
+                                text = tr("Автоодобрение команд", "Auto-approve commands"),
                                 color = du.textPrimary,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "Выполнять shell и файловые команды агента без подтверждения",
+                                text = tr(
+                                    "Выполнять shell и файловые команды агента без подтверждения",
+                                    "Run agent shell and file commands without confirmation"
+                                ),
                                 color = du.textMuted,
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -1971,11 +2043,12 @@ fun DeepUpgradeSettingsScreen(
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Таймаут команд (сек)",
+                            text = tr("Таймаут команд (сек)", "Command timeout (sec)"),
                             color = du.textPrimary,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
                         )
+                        val secSuffix = tr("с", "s")
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1983,7 +2056,7 @@ fun DeepUpgradeSettingsScreen(
                             listOf(15, 30, 60, 180, 300).forEach { sec ->
                                 val selected = timeoutDraft.toIntOrNull() == sec
                                 SettingsChoiceChip(
-                                    label = "${sec}с",
+                                    label = "$sec$secSuffix",
                                     selected = selected,
                                     onClick = { timeoutDraft = sec.toString() }
                                 )
@@ -2011,7 +2084,7 @@ fun DeepUpgradeSettingsScreen(
                                     cursorBrush = SolidColor(du.textPrimary),
                                     modifier = Modifier.weight(1f)
                                 )
-                                Text("от 5 до 600 с", color = du.textDim, style = MaterialTheme.typography.labelSmall)
+                                Text(tr("от 5 до 600 с", "5 to 600 s"), color = du.textDim, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -2020,7 +2093,7 @@ fun DeepUpgradeSettingsScreen(
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Язык ответа модели",
+                            text = tr("Язык ответа модели", "Model response language"),
                             color = du.textPrimary,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
@@ -2030,7 +2103,7 @@ fun DeepUpgradeSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             SettingsChoiceChip(
-                                label = "Как в запросе",
+                                label = tr("Как в запросе", "Match prompt"),
                                 selected = !customLangMode && languageDraft.isBlank(),
                                 onClick = {
                                     customLangMode = false
@@ -2054,7 +2127,7 @@ fun DeepUpgradeSettingsScreen(
                                 }
                             )
                             SettingsChoiceChip(
-                                label = "Свой",
+                                label = tr("Свой", "Custom"),
                                 selected = customLangMode,
                                 onClick = {
                                     customLangMode = true
@@ -2072,7 +2145,7 @@ fun DeepUpgradeSettingsScreen(
                                 Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                                     if (languageDraft.isEmpty()) {
                                         Text(
-                                            text = "Например: Українська, Deutsch, 日本語",
+                                            text = tr("Например: Українська, Deutsch, 日本語", "For example: Deutsch, Español, 日本語"),
                                             color = du.textDim,
                                             style = MaterialTheme.typography.bodySmall
                                         )
@@ -2097,13 +2170,16 @@ fun DeepUpgradeSettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(
-                                text = "Автопамять между чатами",
+                                text = tr("Автопамять между чатами", "Cross-chat auto-memory"),
                                 color = du.textPrimary,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "Модель сама сохраняет только важные факты, не засоряя контекст. Работает и без режима агента.",
+                                text = tr(
+                                    "Модель сама сохраняет только важные факты, не засоряя контекст. Работает и без режима агента.",
+                                    "Automatically saves only key facts without bloating context. Works without Agent mode."
+                                ),
                                 color = du.textMuted,
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -2121,7 +2197,8 @@ fun DeepUpgradeSettingsScreen(
                         )
                     }
 
-                    val scopeTitle = activeWorkspaceName?.let { "Пространство: $it" } ?: "Общая память"
+                    val scopeTitle = activeWorkspaceName?.let { tr("Пространство: $it", "Workspace: $it") }
+                        ?: tr("Общая память", "Global memory")
                     val usedChars = MemoryFactPolicy.totalChars(autoMemoryFacts)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2135,7 +2212,10 @@ fun DeepUpgradeSettingsScreen(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = "${autoMemoryFacts.size}/${MemoryFactPolicy.MAX_FACTS} фактов · $usedChars/${MemoryFactPolicy.MAX_TOTAL_CHARS} симв.",
+                            text = tr(
+                                "${autoMemoryFacts.size}/${MemoryFactPolicy.MAX_FACTS} фактов · $usedChars/${MemoryFactPolicy.MAX_TOTAL_CHARS} симв.",
+                                "${autoMemoryFacts.size}/${MemoryFactPolicy.MAX_FACTS} facts · $usedChars/${MemoryFactPolicy.MAX_TOTAL_CHARS} chars"
+                            ),
                             color = du.textDim,
                             style = MaterialTheme.typography.labelSmall
                         )
@@ -2149,7 +2229,10 @@ fun DeepUpgradeSettingsScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Пока нет сохранённых фактов. Когда вы сообщите важные предпочтения или детали проекта, модель сохранит их сюда.",
+                                text = tr(
+                                    "Пока нет сохранённых фактов. Когда вы сообщите важные предпочтения или детали проекта, модель сохранит их сюда.",
+                                    "No saved facts yet. When you share key preferences or project details, the model will store them here."
+                                ),
                                 color = du.textDim,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(12.dp)
@@ -2177,7 +2260,7 @@ fun DeepUpgradeSettingsScreen(
                                         )
                                         Icon(
                                             imageVector = AppIcons.Close,
-                                            contentDescription = "Удалить факт",
+                                            contentDescription = tr("Удалить факт", "Delete fact"),
                                             tint = du.textDim,
                                             modifier = Modifier
                                                 .size(14.dp)
@@ -2188,7 +2271,7 @@ fun DeepUpgradeSettingsScreen(
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            ModalGhostButton("Очистить факты", color = du.accentDanger, onClick = onClearAutoFacts)
+                            ModalGhostButton(tr("Очистить факты", "Clear facts"), color = du.accentDanger, onClick = onClearAutoFacts)
                         }
                     }
 
@@ -2196,13 +2279,16 @@ fun DeepUpgradeSettingsScreen(
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "Ручные правила",
+                            text = tr("Ручные правила", "Custom instructions"),
                             color = du.textPrimary,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = "Постоянные инструкции, которые передаются модели в начале новых диалогов.",
+                            text = tr(
+                                "Постоянные инструкции, которые передаются модели в начале новых диалогов.",
+                                "Persistent instructions sent to the model at the start of new chats."
+                            ),
                             color = du.textMuted,
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -2216,7 +2302,10 @@ fun DeepUpgradeSettingsScreen(
                         Box(modifier = Modifier.padding(12.dp)) {
                             if (memoryDraft.isEmpty()) {
                                 Text(
-                                    text = "Например: пиши кратко и без воды, код на Kotlin/Python, рабочий каталог /sdcard/Projects",
+                                    text = tr(
+                                        "Например: пиши кратко и без воды, код на Kotlin/Python, рабочий каталог /sdcard/Projects",
+                                        "Example: keep answers concise, use Kotlin/Python, workspace /sdcard/Projects"
+                                    ),
                                     color = du.textDim,
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -2232,14 +2321,14 @@ fun DeepUpgradeSettingsScreen(
                     }
                     if (memoryDraft.isNotEmpty()) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            ModalGhostButton("Очистить правила", color = du.accentDanger) {
+                            ModalGhostButton(tr("Очистить правила", "Clear rules"), color = du.accentDanger) {
                                 memoryDraft = ""
                             }
                         }
                     }
                 } else {
                     PickerKindSection(
-                        title = "Выбиральщик фото",
+                        title = tr("Выбиральщик фото", "Photo picker"),
                         kind = PickerTargetKind.PHOTO,
                         selectedMode = photoModeDraft,
                         customPickers = customPickersDraft.filter { it.kind == PickerTargetKind.PHOTO },
@@ -2252,7 +2341,7 @@ fun DeepUpgradeSettingsScreen(
                     )
                     HorizontalDivider(color = du.borderSubtle)
                     PickerKindSection(
-                        title = "Выбиральщик файлов",
+                        title = tr("Выбиральщик файлов", "File picker"),
                         kind = PickerTargetKind.FILE,
                         selectedMode = fileModeDraft,
                         customPickers = customPickersDraft.filter { it.kind == PickerTargetKind.FILE },
@@ -2306,12 +2395,12 @@ private fun PickerKindSection(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             SettingsChoiceChip(
-                label = "Системный",
+                label = tr("Системный", "System"),
                 selected = selectedMode == PickerModeIds.SYSTEM,
                 onClick = { onSelectMode(PickerModeIds.SYSTEM) }
             )
             SettingsChoiceChip(
-                label = "Встроенный",
+                label = tr("Встроенный", "Built-in"),
                 selected = selectedMode == PickerModeIds.BUILTIN,
                 onClick = { onSelectMode(PickerModeIds.BUILTIN) }
             )
@@ -2339,7 +2428,7 @@ private fun PickerKindSection(
                         )
                         Icon(
                             imageVector = AppIcons.Close,
-                            contentDescription = "Удалить",
+                            contentDescription = tr("Удалить", "Remove"),
                             tint = du.textDim,
                             modifier = Modifier.size(12.dp).clickable { onDeleteCustom(picker.id) }
                         )
@@ -2361,7 +2450,7 @@ private fun PickerKindSection(
                 ) {
                     Icon(AppIcons.Add, contentDescription = null, tint = du.textBody, modifier = Modifier.size(12.dp))
                     Text(
-                        text = if (kind == PickerTargetKind.PHOTO) "Добавить для фото" else "Добавить для файлов",
+                        text = if (kind == PickerTargetKind.PHOTO) tr("Добавить для фото", "Add photo picker") else tr("Добавить для файлов", "Add file picker"),
                         color = du.textBody,
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
@@ -2393,12 +2482,12 @@ private fun AddCustomPickerModal(
     }
 
     DeepUpgradeModal(
-        title = if (kind == PickerTargetKind.PHOTO) "Добавить пикер фото" else "Добавить пикер файлов",
+        title = if (kind == PickerTargetKind.PHOTO) tr("Добавить пикер фото", "Add photo picker") else tr("Добавить пикер файлов", "Add file picker"),
         onDismiss = onDismiss
     ) {
         if (!manualMode) {
             Text(
-                text = "Выберите установленное приложение или задайте пакет вручную:",
+                text = tr("Выберите установленное приложение или задайте пакет вручную:", "Pick an installed app or enter a package manually:"),
                 color = du.textMuted,
                 style = MaterialTheme.typography.bodySmall
             )
@@ -2409,7 +2498,7 @@ private fun AddCustomPickerModal(
                 if (installed.isEmpty()) {
                     item {
                         Text(
-                            text = "Подходящих сторонних приложений не найдено",
+                            text = tr("Подходящих сторонних приложений не найдено", "No compatible third-party apps found"),
                             color = du.textDim,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(8.dp)
@@ -2462,8 +2551,8 @@ private fun AddCustomPickerModal(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ModalGhostButton("Ввести вручную") { manualMode = true }
-                ModalGhostButton("Закрыть", onClick = onDismiss)
+                ModalGhostButton(tr("Ввести вручную", "Enter manually")) { manualMode = true }
+                ModalGhostButton(tr("Закрыть", "Close"), onClick = onDismiss)
             }
         } else {
             Surface(
@@ -2473,7 +2562,7 @@ private fun AddCustomPickerModal(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                    if (labelDraft.isEmpty()) Text("Название (например: Solid Explorer)", color = du.textDim, style = MaterialTheme.typography.bodySmall)
+                    if (labelDraft.isEmpty()) Text(tr("Название (например: Solid Explorer)", "Name (e.g. Solid Explorer)"), color = du.textDim, style = MaterialTheme.typography.bodySmall)
                     BasicTextField(
                         value = labelDraft,
                         onValueChange = { labelDraft = it },
@@ -2491,7 +2580,7 @@ private fun AddCustomPickerModal(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                    if (packageDraft.isEmpty()) Text("Package ID (например: pl.solidexplorer2)", color = du.textDim, style = MaterialTheme.typography.bodySmall)
+                    if (packageDraft.isEmpty()) Text(tr("Package ID (например: pl.solidexplorer2)", "Package ID (e.g. pl.solidexplorer2)"), color = du.textDim, style = MaterialTheme.typography.bodySmall)
                     BasicTextField(
                         value = packageDraft,
                         onValueChange = { packageDraft = it },
@@ -2518,11 +2607,11 @@ private fun AddCustomPickerModal(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ModalGhostButton("Назад") { manualMode = false }
+                ModalGhostButton(tr("Назад", "Back")) { manualMode = false }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ModalGhostButton("Отмена", onClick = onDismiss)
+                    ModalGhostButton(tr("Отмена", "Cancel"), onClick = onDismiss)
                     ModalPrimaryPill(
-                        label = "Добавить",
+                        label = tr("Добавить", "Add"),
                         enabled = labelDraft.isNotBlank() && packageDraft.isNotBlank()
                     ) {
                         onAdd(
@@ -2671,11 +2760,11 @@ fun WorkspaceEditorModal(
     var instructionsDraft by remember(existing?.id) { mutableStateOf(existing?.instructions.orEmpty()) }
 
     DeepUpgradeModal(
-        title = if (existing == null) "Новое пространство" else "Настройка пространства",
+        title = if (existing == null) tr("Новое пространство", "New workspace") else tr("Настройка пространства", "Workspace settings"),
         onDismiss = onDismiss
     ) {
         Text(
-            text = "Название",
+            text = tr("Название", "Name"),
             color = du.textMuted,
             style = MaterialTheme.typography.labelMedium
         )
@@ -2688,7 +2777,7 @@ fun WorkspaceEditorModal(
             Box(modifier = Modifier.padding(10.dp)) {
                 if (nameDraft.isEmpty()) {
                     Text(
-                        text = "Например: Бэкенд, Учёба, Личный проект",
+                        text = tr("Например: Бэкенд, Учёба, Личный проект", "Example: Backend, Study, Side Project"),
                         color = du.textDim,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -2705,7 +2794,7 @@ fun WorkspaceEditorModal(
         }
 
         Text(
-            text = "Инструкции пространства",
+            text = tr("Инструкции пространства", "Workspace instructions"),
             color = du.textMuted,
             style = MaterialTheme.typography.labelMedium
         )
@@ -2718,7 +2807,10 @@ fun WorkspaceEditorModal(
             Box(modifier = Modifier.padding(10.dp)) {
                 if (instructionsDraft.isEmpty()) {
                     Text(
-                        text = "Контекст, стек, правила или цели именно для этого пространства…",
+                        text = tr(
+                            "Контекст, стек, правила или цели именно для этого пространства…",
+                            "Context, stack, rules, or goals specific to this workspace…"
+                        ),
                         color = du.textDim,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -2739,12 +2831,12 @@ fun WorkspaceEditorModal(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (existing != null && onDelete != null) {
-                ModalGhostButton("Удалить", color = du.accentDanger, onClick = onDelete)
+                ModalGhostButton(tr("Удалить", "Delete"), color = du.accentDanger, onClick = onDelete)
             }
             Spacer(Modifier.weight(1f))
-            ModalGhostButton("Отмена", onClick = onDismiss)
+            ModalGhostButton(tr("Отмена", "Cancel"), onClick = onDismiss)
             val cleanName = nameDraft.trim()
-            ModalPrimaryPill("Сохранить", enabled = cleanName.isNotEmpty()) {
+            ModalPrimaryPill(tr("Сохранить", "Save"), enabled = cleanName.isNotEmpty()) {
                 onSave(cleanName, instructionsDraft.trim())
             }
         }

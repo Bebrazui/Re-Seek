@@ -27,16 +27,16 @@ class DeepSeekToolParserTest {
         val raw = """
             Сейчас посмотрю.
             <｜｜DSML｜｜ calls>
-            <｜｜DSML｜｜ invoke name="read">
-            <｜｜DSML｜｜ parameter name="path" string="true">/etc/os-release</｜｜DSML｜｜ parameter>
+            <｜｜DSML｜｜ invoke name="bash">
+            <｜｜DSML｜｜ parameter name="command" string="true">cat /etc/os-release</｜｜DSML｜｜ parameter>
             </｜｜DSML｜｜ invoke>
             </｜｜DSML｜｜ calls>
         """.trimIndent()
 
         val calls = DeepSeekToolParser.extractToolCalls(raw)
         assertEquals(1, calls.size)
-        assertEquals("read", calls[0].tool)
-        assertEquals("/etc/os-release", calls[0].args.getString("path"))
+        assertEquals("shell", calls[0].tool)
+        assertEquals("cat /etc/os-release", calls[0].args.getString("command"))
         assertEquals("Сейчас посмотрю.", DeepSeekToolParser.stripMarkup(raw, isStreaming = false))
 
         val partial = "Думаю\n<｜DSML｜"

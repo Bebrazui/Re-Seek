@@ -104,13 +104,17 @@ fun InAppFilePickerModal(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (kind == PickerTargetKind.PHOTO) "Встроенный выбор фото" else "Встроенный выбор файлов",
+                        text = if (kind == PickerTargetKind.PHOTO) {
+                            tr("Встроенный выбор фото", "Built-in photo picker")
+                        } else {
+                            tr("Встроенный выбор файлов", "Built-in file picker")
+                        },
                         color = du.textPrimary,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-                        Icon(AppIcons.Close, contentDescription = "Закрыть", tint = du.textMuted, modifier = Modifier.size(16.dp))
+                        Icon(AppIcons.Close, contentDescription = tr("Закрыть", "Close"), tint = du.textMuted, modifier = Modifier.size(16.dp))
                     }
                 }
 
@@ -127,13 +131,13 @@ fun InAppFilePickerModal(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Нет доступа к /sdcard",
+                                text = tr("Нет доступа к /sdcard", "No access to /sdcard"),
                                 color = du.textBody,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = "Выдать",
+                                text = tr("Выдать", "Grant"),
                                 color = du.accentWarn,
                                 style = MaterialTheme.typography.labelLarge,
                                 modifier = Modifier.clickable(onClick = onRequestStoragePermission).padding(4.dp)
@@ -153,7 +157,7 @@ fun InAppFilePickerModal(
                             add("DCIM" to File(sdcard, "DCIM"))
                             add("Pictures" to File(sdcard, "Pictures"))
                         }
-                        add("Файлы приложения" to appFiles)
+                        add(tr("Файлы приложения", "App files") to appFiles)
                     }.filter { it.second.isDirectory }
 
                     quickRoots.forEach { (title, dir) ->
@@ -214,7 +218,11 @@ fun InAppFilePickerModal(
                     if (entries.isEmpty()) {
                         item {
                             Text(
-                                text = if (kind == PickerTargetKind.PHOTO) "В этой папке нет изображений" else "Папка пуста",
+                                text = if (kind == PickerTargetKind.PHOTO) {
+                                    tr("В этой папке нет изображений", "No images in this folder")
+                                } else {
+                                    tr("Папка пуста", "Folder is empty")
+                                },
                                 color = du.textDim,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(16.dp)
@@ -270,7 +278,7 @@ fun InAppFilePickerModal(
                             if (isPicked) {
                                 Icon(
                                     imageVector = AppIcons.Check,
-                                    contentDescription = "Выбрано",
+                                    contentDescription = tr("Выбрано", "Selected"),
                                     tint = du.accentOk,
                                     modifier = Modifier.size(14.dp)
                                 )
@@ -290,7 +298,7 @@ fun InAppFilePickerModal(
                             .clickable(onClick = onDismiss)
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
-                        Text("Отмена", color = du.textMuted, style = MaterialTheme.typography.labelLarge)
+                        Text(tr("Отмена", "Cancel"), color = du.textMuted, style = MaterialTheme.typography.labelLarge)
                     }
                     Spacer(Modifier.width(6.dp))
                     val enabled = selected.isNotEmpty()
@@ -302,7 +310,11 @@ fun InAppFilePickerModal(
                             .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = if (selected.isEmpty()) "Прикрепить" else "Прикрепить (${selected.size})",
+                            text = if (selected.isEmpty()) {
+                                tr("Прикрепить", "Attach")
+                            } else {
+                                tr("Прикрепить (${selected.size})", "Attach (${selected.size})")
+                            },
                             color = du.bgPage,
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
@@ -316,7 +328,7 @@ fun InAppFilePickerModal(
 }
 
 private fun formatBytesShort(bytes: Long): String = when {
-    bytes < 1024 -> "${bytes} Б"
-    bytes < 1024 * 1024 -> "${bytes / 1024} КБ"
-    else -> "${((bytes * 10L) / (1024 * 1024)) / 10.0} МБ"
+    bytes < 1024 -> "$bytes ${AppI18n.s("Б", "B")}"
+    bytes < 1024 * 1024 -> "${bytes / 1024} ${AppI18n.s("КБ", "KB")}"
+    else -> "${((bytes * 10L) / (1024 * 1024)) / 10.0} ${AppI18n.s("МБ", "MB")}"
 }

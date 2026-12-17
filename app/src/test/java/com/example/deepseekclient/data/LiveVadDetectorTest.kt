@@ -88,11 +88,34 @@ class LiveVadDetectorTest {
         assertTrue(events.contains(LiveVadDetector.Event.SPEECH_STARTED))
 
         var ended = false
-        repeat(12) {
+        repeat(20) {
             val quiet = pcm40ms { (rng.nextDouble() - 0.5) * 0.006 }
             if (feedFrame(vad, quiet) == LiveVadDetector.Event.SPEECH_END) ended = true
         }
         assertTrue(ended)
+    }
+
+    @Test
+    fun detectsQuietNormalVoiceAndShortWords() {
+        val vad = LiveVadDetector()
+        val events = mutableListOf<LiveVadDetector.Event>()
+
+        // Спокойная/тихая речь на расстоянии (~0.025 амплитуда, раньше отбрасывалась)
+        repeat(6) { chunk ->
+            val quietVoice = pcm40ms { i ->
+                val t = (chunk * 640 + i) / 16000.0
+                0.022 * sin(2.0 * PI * 210.0 * t) + 0.012 * sin(2.0 * PI * 520.0 * t)
+            }
+            events += feedFrame(vad, quietVoice)
+        }
+        assertTrue("Тихая речь должна запускать ASR", events.contains(LiveVadDetector.Event.SPEECH_STARTED))
+
+        var ended = false
+        repeat(20) {
+            val silence = pcm40ms { 0.0 }
+            if (feedFrame(vad, silence) == LiveVadDetector.Event.SPEECH_END) ended = true
+        }
+        assertTrue("Короткая фраза должна завершаться SPEECH_END, а не SPEECH_ABORTED", ended)
     }
 
     @Test
@@ -122,7 +145,7 @@ class LiveVadDetectorTest {
         assertTrue(bargedIn)
 
         var ended = false
-        repeat(12) {
+        repeat(20) {
             val silence = pcm40ms { 0.0 }
             val ev = feedFrame(vad, silence, assistantSpeaking = false)
             assertFalse(ev == LiveVadDetector.Event.SPEECH_STARTED)

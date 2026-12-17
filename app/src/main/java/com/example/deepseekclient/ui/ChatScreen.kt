@@ -257,6 +257,30 @@ fun ChatScreen(
         }
     }
 
+    val canBackToNewChat = (
+        viewModel.session != null ||
+            viewModel.messages.isNotEmpty() ||
+            viewModel.streaming
+        ) &&
+        !drawerState.isOpen &&
+        !showSettingsDialog &&
+        !showConnectorsPage &&
+        !viewModel.liveState.active &&
+        !showMoreMenu &&
+        !showManualIdDialog &&
+        !showDeleteAllDialog &&
+        !showAttachSheet &&
+        !showTextAttachModal &&
+        editingMessage == null &&
+        inAppPickerKind == null &&
+        !showWorkspaceModal &&
+        editingWorkspace == null &&
+        viewModel.pendingApproval == null
+
+    BackHandler(enabled = canBackToNewChat) {
+        if (viewModel.streaming) viewModel.stopCurrentStream()
+        viewModel.startNewChat()
+    }
     BackHandler(enabled = drawerState.isOpen && !showSettingsDialog) {
         scope.launch { drawerState.close() }
     }
@@ -273,7 +297,7 @@ fun ChatScreen(
     fun copyWholeConversation() {
         if (viewModel.messages.isEmpty()) return
         val text = viewModel.messages.joinToString("\n\n") { msg ->
-            val role = if (msg.fromUser) "Вы" else "DeepSeek"
+            val role = if (msg.fromUser) AppI18n.s("Вы", "You") else "DeepSeek"
             "$role:\n${msg.text}"
         }
         clipboard.setText(AnnotatedString(text))
@@ -369,14 +393,14 @@ fun ChatScreen(
                 ) {
                     Icon(
                         imageVector = AppIcons.Menu,
-                        contentDescription = "Меню чатов",
+                        contentDescription = tr("Меню чатов", "Chat menu"),
                         tint = du.textPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
 
                 Text(
-                    text = viewModel.session?.title ?: "Новый чат",
+                    text = viewModel.session?.title ?: tr("Новый чат", "New chat"),
                     color = du.textPrimary,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
@@ -403,7 +427,7 @@ fun ChatScreen(
                         ) {
                             Icon(
                                 imageVector = AppIcons.Folder,
-                                contentDescription = "Пространство",
+                                contentDescription = tr("Пространство", "Workspace"),
                                 tint = du.textMuted,
                                 modifier = Modifier.size(12.dp)
                             )
@@ -430,7 +454,7 @@ fun ChatScreen(
                     ) {
                         Icon(
                             imageVector = AppIcons.MoreDots,
-                            contentDescription = "Действия с чатом",
+                            contentDescription = tr("Действия с чатом", "Chat actions"),
                             tint = du.textMuted,
                             modifier = Modifier.size(18.dp)
                         )
@@ -441,21 +465,21 @@ fun ChatScreen(
                         containerColor = du.bgSurface
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Новый чат", color = du.textBody) },
+                            text = { Text(tr("Новый чат", "New chat"), color = du.textBody) },
                             onClick = {
                                 showMoreMenu = false
                                 viewModel.startNewChat()
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Обновить историю", color = du.textBody) },
+                            text = { Text(tr("Обновить историю", "Refresh history"), color = du.textBody) },
                             onClick = {
                                 showMoreMenu = false
                                 viewModel.loadSessionsPage(append = false)
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Скопировать диалог", color = du.textBody) },
+                            text = { Text(tr("Скопировать диалог", "Copy conversation"), color = du.textBody) },
                             enabled = viewModel.messages.isNotEmpty(),
                             onClick = {
                                 showMoreMenu = false
@@ -463,14 +487,14 @@ fun ChatScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Настройки", color = du.textBody) },
+                            text = { Text(tr("Настройки", "Settings"), color = du.textBody) },
                             onClick = {
                                 showMoreMenu = false
                                 showSettingsDialog = true
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Открыть по ID", color = du.textBody) },
+                            text = { Text(tr("Открыть по ID", "Open by ID"), color = du.textBody) },
                             onClick = {
                                 showMoreMenu = false
                                 showManualIdDialog = true
@@ -479,7 +503,7 @@ fun ChatScreen(
                         if (viewModel.sessionList.isNotEmpty()) {
                             HorizontalDivider(color = du.borderSubtle)
                             DropdownMenuItem(
-                                text = { Text("Удалить все диалоги", color = du.accentDanger) },
+                                text = { Text(tr("Удалить все диалоги", "Delete all chats"), color = du.accentDanger) },
                                 onClick = {
                                     showMoreMenu = false
                                     showDeleteAllDialog = true
@@ -540,13 +564,16 @@ fun ChatScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "Для работы с /sdcard выдайте доступ к файлам",
+                                        text = tr(
+                                            "Для работы с /sdcard выдайте доступ к файлам",
+                                            "Grant file access to work with /sdcard"
+                                        ),
                                         color = du.textBody,
                                         style = MaterialTheme.typography.bodySmall,
                                         modifier = Modifier.weight(1f)
                                     )
                                     TextButton(onClick = ::openStoragePermissionSettings) {
-                                        Text("Выдать", color = du.accentWarn)
+                                        Text(tr("Выдать", "Grant"), color = du.accentWarn)
                                     }
                                 }
                             }
@@ -566,7 +593,10 @@ fun ChatScreen(
                                 border = BorderStroke(1.dp, du.borderSubtle)
                             ) {
                                 Text(
-                                    text = "Распаковка Alpine Linux proot…",
+                                    text = tr(
+                                        "Распаковка Alpine Linux proot…",
+                                        "Extracting Alpine Linux proot…"
+                                    ),
                                     color = du.textMuted,
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -600,7 +630,7 @@ fun ChatScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     TextButton(onClick = viewModel::dismissError) {
-                                        Text("Скрыть", color = du.textBody)
+                                        Text(tr("Скрыть", "Dismiss"), color = du.textBody)
                                     }
                                 }
                             }
@@ -638,7 +668,8 @@ fun ChatScreen(
                                         onEdit = {
                                             editingMessage = index to message.text
                                         },
-                                        onFeedback = { type -> viewModel.sendFeedback(index, type) }
+                                        isSpeaking = message.messageId != null && message.messageId == viewModel.speakingMessageId,
+                                        onToggleSpeak = { viewModel.toggleSpeakMessage(index) }
                                     )
                                 }
                                 item(key = "bottom_anchor") {
@@ -693,7 +724,8 @@ fun ChatScreen(
                 initialFilePickerMode = viewModel.filePickerMode,
                 initialCustomPickers = viewModel.customPickers,
                 initialUiScale = viewModel.uiScale,
-                onSave = { autoApprove, timeoutSec, language, memory, autoMemory, photoMode, fileMode, pickers, uiScale ->
+                initialAppLanguage = viewModel.appLanguage,
+                onSave = { autoApprove, timeoutSec, language, memory, autoMemory, photoMode, fileMode, pickers, uiScale, appLang ->
                     viewModel.saveSettings(
                         autoApprove = autoApprove,
                         timeoutSec = timeoutSec,
@@ -703,7 +735,8 @@ fun ChatScreen(
                         photoMode = photoMode,
                         fileMode = fileMode,
                         pickers = pickers,
-                        uiScale = uiScale
+                        uiScale = uiScale,
+                        appLanguage = appLang
                     )
                     showSettingsDialog = false
                 },
@@ -720,12 +753,21 @@ fun ChatScreen(
         ) {
             ConnectorsScreen(
                 connectors = viewModel.connectors,
+                bundledIds = viewModel.bundledConnectorIds,
                 enabledIds = viewModel.enabledConnectorIds,
                 connectedIds = viewModel.connectedConnectorIds,
                 busyConnectorId = viewModel.connectorBusyId,
+                importBusy = viewModel.connectorImportBusy,
+                importError = viewModel.connectorImportError,
+                pendingImport = viewModel.pendingConnectorImport,
                 onToggle = viewModel::setConnectorEnabled,
                 onConnect = viewModel::connectConnector,
                 onDisconnect = viewModel::disconnectConnector,
+                onImportUrl = viewModel::prepareConnectorImportFromUrl,
+                onImportZip = viewModel::prepareConnectorImportFromZip,
+                onConfirmImport = viewModel::confirmConnectorImport,
+                onDismissImport = viewModel::dismissConnectorImport,
+                onRemoveCustom = viewModel::removeCustomConnector,
                 onDismiss = { showConnectorsPage = false }
             )
         }

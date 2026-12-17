@@ -9,7 +9,10 @@ import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * Разрешение путей Alpine (/app_files, /sdcard, /root) в реальные файлы Android.
@@ -20,7 +23,9 @@ object AlpineFileResolver {
         val name: String,
         val sizeBytes: Long,
         val mime: String,
-        val isImage: Boolean
+        val isImage: Boolean,
+        val isDirectory: Boolean = false,
+        val itemCount: Int = 0
     )
 
     fun resolve(context: Context, rawPath: String): File? {
@@ -53,6 +58,17 @@ object AlpineFileResolver {
 
     fun info(context: Context, rawPath: String): FileInfo? {
         val file = resolve(context, rawPath) ?: return null
+        if (file.isDirectory) {
+            val stats = scanDirectory(file)
+            return FileInfo(
+                name = file.name.ifBlank { "archive" },
+                sizeBytes = stats.totalBytes,
+                mime = "application/zip",
+                isImage = false,
+                isDirectory = true,
+                itemCount = stats.fileCount
+            )
+        }
         if (!file.isFile) return null
         val name = file.name
         val mime = guessMime(name)
@@ -62,6 +78,33 @@ object AlpineFileResolver {
             mime = mime,
             isImage = mime.startsWith("image/")
         )
+    }
+
+    private data class DirStats(val fileCount: Int, val totalBytes: Long)
+
+    private fun scanDirectory(root: File, maxFiles: Int = 2_000): DirStats {
+        val rootCanon = runCatching { root.canonicalFile }.getOrNull() ?: return DirStats(0, 0L)
+        var count = 0
+        var bytes = 0L
+        val stack = ArrayDeque<File>()
+        stack += rootCanon
+        while (stack.isNotEmpty() && count < maxFiles) {
+            val current = stack.removeLast()
+            val currentCanon = runCatching { current.canonicalFile }.getOrNull() ?: continue
+            val children = current.listFiles() ?: continue
+            for (child in children) {
+                val childCanon = runCatching { child.canonicalFile }.getOrNull() ?: continue
+                if (!childCanon.path.startsWith(currentCanon.path + File.separator)) continue
+                if (childCanon.isDirectory) {
+                    stack += childCanon
+                } else if (childCanon.isFile) {
+                    count++
+                    bytes += childCanon.length()
+                    if (count >= maxFiles) break
+                }
+            }
+        }
+        return DirStats(count, bytes)
     }
 
     fun guessMime(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
@@ -131,19 +174,83 @@ object AlpineFileDownloader {
     ): Result<SavedAlpineFile> = withContext(Dispatchers.IO) {
         runCatching {
             val source = AlpineFileResolver.resolve(context, rawPath)
-                ?: error("Файл не найден в Alpine: $rawPath")
-            if (!source.isFile) error("Это не файл: $rawPath")
-
-            val name = safeName(displayName, source.name)
-            val mime = AlpineFileResolver.guessMime(name)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                saveToMediaStore(context, source, name, mime)
+                ?: error("Файл или папка не найдены в Alpine: $rawPath")
+            if (source.isDirectory) {
+                val baseName = safeName(displayName, source.name.ifBlank { "archive" })
+                val zipName = if (baseName.endsWith(".zip", ignoreCase = true)) baseName else "$baseName.zip"
+                val tempZip = File.createTempFile("alpine_dir_", ".zip", context.cacheDir)
+                try {
+                    zipDirectory(source, tempZip)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        saveToMediaStore(context, tempZip, zipName, "application/zip")
+                    } else {
+                        saveToLegacyDownloads(context, tempZip, zipName)
+                    }
+                } finally {
+                    tempZip.delete()
+                }
             } else {
-                saveToLegacyDownloads(context, source, name)
+                if (!source.isFile) error("Неподдерживаемый объект: $rawPath")
+
+                val name = safeName(displayName, source.name)
+                val mime = AlpineFileResolver.guessMime(name)
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    saveToMediaStore(context, source, name, mime)
+                } else {
+                    saveToLegacyDownloads(context, source, name)
+                }
             }
         }
     }
+
+    internal fun zipDirectory(root: File, outFile: File) {
+        val rootCanon = root.canonicalFile
+        val rootPrefix = rootCanon.name.ifBlank { "archive" }
+        var filesAdded = 0
+        var bytesAdded = 0L
+        ZipOutputStream(BufferedOutputStream(outFile.outputStream())).use { zos ->
+            val stack = ArrayDeque<Pair<File, String>>()
+            stack += rootCanon to rootPrefix
+            val buf = ByteArray(32 * 1024)
+            while (stack.isNotEmpty()) {
+                val (dir, relDir) = stack.removeLast()
+                val dirCanon = dir.canonicalFile
+                val children = dir.listFiles()?.sortedBy { it.name }.orEmpty()
+                if (children.isEmpty()) {
+                    zos.putNextEntry(ZipEntry("$relDir/"))
+                    zos.closeEntry()
+                    continue
+                }
+                for (child in children) {
+                    val childCanon = child.canonicalFile
+                    if (!childCanon.path.startsWith(dirCanon.path + File.separator)) continue
+                    val entryName = "$relDir/${child.name}"
+                    if (childCanon.isDirectory) {
+                        stack += childCanon to entryName
+                    } else if (childCanon.isFile) {
+                        filesAdded++
+                        if (filesAdded > MAX_ZIP_FILES) error("В папке больше $MAX_ZIP_FILES файлов")
+                        bytesAdded += childCanon.length()
+                        if (bytesAdded > MAX_ZIP_BYTES) error("Размер папки превышает 150 МБ")
+                        val entry = ZipEntry(entryName).apply { time = childCanon.lastModified() }
+                        zos.putNextEntry(entry)
+                        childCanon.inputStream().use { input ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                zos.write(buf, 0, n)
+                            }
+                        }
+                        zos.closeEntry()
+                    }
+                }
+            }
+        }
+    }
+
+    private const val MAX_ZIP_FILES = 2_000
+    private const val MAX_ZIP_BYTES = 150L * 1024L * 1024L
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun saveToMediaStore(

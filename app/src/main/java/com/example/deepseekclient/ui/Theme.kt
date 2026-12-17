@@ -196,6 +196,13 @@ class DeepSeekUiPrefs(context: Context) {
         prefs.edit().putFloat(KEY_UI_SCALE, scale.coerceIn(0.80f, 1.25f)).apply()
     }
 
+    fun appLanguage(): AppLanguage =
+        AppLanguage.fromCode(prefs.getString(KEY_APP_LANGUAGE, AppLanguage.SYSTEM.code))
+
+    fun setAppLanguage(language: AppLanguage) {
+        prefs.edit().putString(KEY_APP_LANGUAGE, language.code).apply()
+    }
+
     private companion object {
         const val KEY_DARK_THEME = "dark_theme"
         const val KEY_AUTO_APPROVE = "agent_auto_approve"
@@ -206,6 +213,7 @@ class DeepSeekUiPrefs(context: Context) {
         const val KEY_FILE_PICKER_MODE = "file_picker_mode"
         const val KEY_CUSTOM_PICKERS = "custom_pickers_json"
         const val KEY_UI_SCALE = "ui_scale"
+        const val KEY_APP_LANGUAGE = "app_language"
     }
 }
 

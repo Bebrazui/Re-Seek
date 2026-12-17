@@ -16,11 +16,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.ViewModelProvider
+import com.example.deepseekclient.ui.AppI18n
 import com.example.deepseekclient.ui.AuthScreen
 import com.example.deepseekclient.ui.ChatScreen
 import com.example.deepseekclient.ui.ChatViewModel
 import com.example.deepseekclient.ui.DeepSeekTheme
 import com.example.deepseekclient.ui.HCaptchaDialog
+import com.example.deepseekclient.ui.LocalIsEnglish
 import com.example.deepseekclient.ui.ShumeiCaptchaDialog
 import com.example.deepseekclient.ui.SplashOverlay
 
@@ -40,7 +42,9 @@ class MainActivity : ComponentActivity() {
                     fontScale = baseDensity.fontScale
                 )
             }
+            val isEnglish = viewModel.isEnglishUi
             SideEffect {
+                AppI18n.isEnglish = isEnglish
                 val barStyle = if (isDark) {
                     SystemBarStyle.dark(AndroidColor.TRANSPARENT)
                 } else {
@@ -49,7 +53,10 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
             }
 
-            CompositionLocalProvider(LocalDensity provides scaledDensity) {
+            CompositionLocalProvider(
+                LocalDensity provides scaledDensity,
+                LocalIsEnglish provides isEnglish
+            ) {
                 DeepSeekTheme(darkTheme = isDark) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     val activeAccount = viewModel.account
@@ -57,6 +64,7 @@ class MainActivity : ComponentActivity() {
                         AuthScreen(
                             authRepo = container.authRepo,
                             shumeiStore = container.shumeiStore,
+                            onSelectAppLanguage = viewModel::selectAppLanguage,
                             onRequestShumeiCaptcha = { region ->
                                 container.shumeiCaptchaCoordinator.awaitVerification(
                                     region = region,

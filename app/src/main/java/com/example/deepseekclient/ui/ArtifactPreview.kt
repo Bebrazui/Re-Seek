@@ -178,7 +178,7 @@ fun ArtifactCodeBlock(
                 ) {
                     Icon(
                         imageVector = AppIcons.Fullscreen,
-                        contentDescription = "На весь экран",
+                        contentDescription = tr("На весь экран", "Fullscreen"),
                         tint = du.textMuted,
                         modifier = Modifier.size(14.dp)
                     )
@@ -196,7 +196,7 @@ fun ArtifactCodeBlock(
                 ) {
                     Icon(
                         imageVector = if (copied) AppIcons.Check else AppIcons.Copy,
-                        contentDescription = "Копировать код",
+                        contentDescription = tr("Копировать код", "Copy code"),
                         tint = if (copied) du.accentOk else du.textMuted,
                         modifier = Modifier.size(14.dp)
                     )
@@ -270,13 +270,13 @@ private fun ArtifactModeToggle(
     ) {
         ArtifactToggleSegment(
             icon = AppIcons.Eye,
-            label = "Превью",
+            label = tr("Превью", "Preview"),
             selected = showPreview,
             onClick = onSelectPreview
         )
         ArtifactToggleSegment(
             icon = AppIcons.Code,
-            label = "Код",
+            label = tr("Код", "Code"),
             selected = !showPreview,
             onClick = onSelectCode
         )
@@ -431,7 +431,7 @@ private fun FullscreenArtifactDialog(
                     IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
                         Icon(
                             imageVector = AppIcons.ArrowBack,
-                            contentDescription = "Закрыть",
+                            contentDescription = tr("Закрыть", "Close"),
                             tint = du.textPrimary,
                             modifier = Modifier.size(18.dp)
                         )
@@ -461,7 +461,7 @@ private fun FullscreenArtifactDialog(
                     ) {
                         Icon(
                             imageVector = if (copied) AppIcons.Check else AppIcons.Copy,
-                            contentDescription = "Копировать",
+                            contentDescription = tr("Копировать", "Copy"),
                             tint = if (copied) du.accentOk else du.textMuted,
                             modifier = Modifier.size(16.dp)
                         )
