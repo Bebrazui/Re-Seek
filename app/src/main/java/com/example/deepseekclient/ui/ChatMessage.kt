@@ -313,6 +313,7 @@ fun MessageBubble(
                                         } else {
                                             BlockDisclosureState.Closed
                                         }
+                                        val activeTail = isStreaming && itemIdx == timelineItems.lastIndex
                                         CompactDisclosureBlock(
                                             icon = icon,
                                             title = title,
@@ -321,16 +322,16 @@ fun MessageBubble(
                                                 if (isThinking) cycleThinkingBlock(key) else toggleFullBlock(key)
                                             },
                                             iconTint = iconTint,
-                                            expandable = canExpand
+                                            expandable = canExpand,
+                                            shimmering = activeTail && isThinking
                                         ) { compact ->
                                             ProcessBlockBody(item.block, compact)
                                         }
                                     }
                                     is TimelineItem.WorkGroup -> {
                                         val groupKey = "work_${item.startIndex}"
-                                        val thinkTotal = item.entries.count { it.block.type == ChatBlockType.THINK }
+                                        val groupActive = isStreaming && itemIdx == timelineItems.lastIndex
                                         val searchTotal = item.entries.count { it.block.type == ChatBlockType.SEARCH }
-                                        var thinkOrdinal = 0
                                         var searchOrdinal = 0
                                         val hasFailure = item.entries.any { it.block.toolEvent?.ok == false }
                                         CompactDisclosureBlock(
@@ -338,16 +339,14 @@ fun MessageBubble(
                                             title = tr("Работа", "Work"),
                                             state = if (blockStates[groupKey] != null) BlockDisclosureState.Full else BlockDisclosureState.Closed,
                                             onToggle = { toggleFullBlock(groupKey) },
-                                            iconTint = if (hasFailure) du.accentDanger else du.textDim
+                                            iconTint = if (hasFailure) du.accentDanger else du.textDim,
+                                            shimmering = groupActive
                                         ) { _ ->
                                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                val lastBlockIndex = item.entries.lastOrNull()?.blockIndex
                                                 item.entries.forEach { entry ->
                                                     val childTitle = when (entry.block.type) {
-                                                        ChatBlockType.THINK -> {
-                                                            thinkOrdinal++
-                                                            val base = tr("Рассуждение", "Thinking")
-                                                            if (thinkTotal > 1) "$base $thinkOrdinal" else base
-                                                        }
+                                                        ChatBlockType.THINK -> tr("Рассуждение", "Thinking")
                                                         ChatBlockType.SEARCH -> {
                                                             searchOrdinal++
                                                             val base = tr("Поиск", "Search")
@@ -358,6 +357,7 @@ fun MessageBubble(
                                                     }
                                                     val childKey = "proc_${entry.blockIndex}"
                                                     val childThinking = entry.block.type == ChatBlockType.THINK
+                                                    val childActive = groupActive && childThinking && entry.blockIndex == lastBlockIndex
                                                     val childState = if (childThinking) {
                                                         blockStates[childKey] ?: BlockDisclosureState.Closed
                                                     } else if (blockStates[childKey] != null) {
@@ -373,7 +373,8 @@ fun MessageBubble(
                                                             if (childThinking) cycleThinkingBlock(childKey) else toggleFullBlock(childKey)
                                                         },
                                                         iconTint = processBlockIconTint(entry.block),
-                                                        expandable = processBlockCanExpand(entry.block)
+                                                        expandable = processBlockCanExpand(entry.block),
+                                                        shimmering = childActive
                                                     ) { compact ->
                                                         ProcessBlockBody(entry.block, compact)
                                                     }
@@ -742,6 +743,61 @@ private fun ThinkingFullText(text: String) {
 }
 
 @Composable
+private fun ShimmerTitleText(
+    text: String,
+    shimmering: Boolean,
+    modifier: Modifier = Modifier
+) {
+    if (!shimmering) {
+        Text(
+            text = text,
+            color = MaterialTheme.deepUpgrade.textMuted,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier
+        )
+        return
+    }
+    val du = MaterialTheme.deepUpgrade
+    var textWidthPx by remember { mutableStateOf(200f) }
+    val infinite = rememberInfiniteTransition(label = "titleShimmer")
+    val shimmerProgress by infinite.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = 1450,
+                easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+            ),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "titleShimmerOffset"
+    )
+    val baseColor = if (du.isDark) du.textMuted else Color(0xFF666666)
+    val center = textWidthPx * shimmerProgress
+    val bandHalfWidth = (textWidthPx * 0.32f).coerceAtLeast(38f)
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(baseColor, Color.White, baseColor),
+        start = Offset(center - bandHalfWidth, 0f),
+        end = Offset(center + bandHalfWidth, 0f)
+    )
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall.copy(
+            brush = shimmerBrush,
+            fontWeight = FontWeight.Medium
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.onSizeChanged { size ->
+            textWidthPx = size.width.toFloat().coerceAtLeast(1f)
+        }
+    )
+}
+
+@Composable
 private fun CompactDisclosureBlock(
     icon: ImageVector,
     title: String,
@@ -749,6 +805,7 @@ private fun CompactDisclosureBlock(
     onToggle: () -> Unit,
     iconTint: Color = Color.Unspecified,
     expandable: Boolean = true,
+    shimmering: Boolean = false,
     content: @Composable (compact: Boolean) -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
@@ -779,13 +836,9 @@ private fun CompactDisclosureBlock(
                 tint = resolvedIconTint,
                 modifier = Modifier.size(14.dp)
             )
-            Text(
+            ShimmerTitleText(
                 text = title,
-                color = du.textMuted,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                shimmering = shimmering,
                 modifier = Modifier.weight(1f, fill = false)
             )
             if (expandable) {
