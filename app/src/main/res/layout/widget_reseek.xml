@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget_reseek"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="12dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="10dp"
+    android:paddingBottom="8dp">
+
+    <LinearLayout
+        android:id="@+id/widget_new_chat"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:paddingEnd="8dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Re:seek"
+            android:textColor="#F1F2F4"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Спросить..."
+            android:textColor="#8E9299"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/widget_temp_chat"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:layout_marginEnd="6dp"
+        android:background="@drawable/bg_widget_action_btn"
+        android:contentDescription="Временный чат"
+        android:padding="9dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_incognito" />
+
+    <ImageButton
+        android:id="@+id/widget_live_voice"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:background="@drawable/bg_widget_action_btn"
+        android:contentDescription="Голосовой режим"
+        android:padding="9dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_voice" />
+
+</LinearLayout>

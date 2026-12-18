@@ -1,5 +1,6 @@
 ﻿package com.example.deepseekclient
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.ViewModelProvider
+import com.example.deepseekclient.assist.AssistOverlayActivity
 import com.example.deepseekclient.ui.AppI18n
 import com.example.deepseekclient.ui.AuthScreen
 import com.example.deepseekclient.ui.ChatScreen
@@ -25,13 +27,18 @@ import com.example.deepseekclient.ui.HCaptchaDialog
 import com.example.deepseekclient.ui.LocalIsEnglish
 import com.example.deepseekclient.ui.ShumeiCaptchaDialog
 import com.example.deepseekclient.ui.SplashOverlay
+import com.example.deepseekclient.widget.ReSeekWidgetActions
 
 class MainActivity : ComponentActivity() {
+    private var chatViewModel: ChatViewModel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestHighestRefreshRate()
         val container = (application as DeepSeekApplication).container
         val viewModel = ViewModelProvider(this, ChatViewModel.factory(container))[ChatViewModel::class.java]
+        chatViewModel = viewModel
+        dispatchWidgetIntent(intent, viewModel)
 
         setContent {
             val isDark = viewModel.isDarkTheme
@@ -89,6 +96,23 @@ class MainActivity : ComponentActivity() {
             }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        chatViewModel?.let { dispatchWidgetIntent(intent, it) }
+    }
+
+    private fun dispatchWidgetIntent(intent: Intent?, viewModel: ChatViewModel) {
+        val openSessionId = intent?.getStringExtra(AssistOverlayActivity.EXTRA_OPEN_SESSION_ID)
+        if (!openSessionId.isNullOrBlank()) {
+            intent.removeExtra(AssistOverlayActivity.EXTRA_OPEN_SESSION_ID)
+            viewModel.loadSessionHistory(openSessionId)
+        }
+        val action = intent?.getStringExtra(ReSeekWidgetActions.EXTRA_ACTION) ?: return
+        intent.removeExtra(ReSeekWidgetActions.EXTRA_ACTION)
+        viewModel.handleWidgetAction(action)
     }
 
     @Suppress("DEPRECATION")

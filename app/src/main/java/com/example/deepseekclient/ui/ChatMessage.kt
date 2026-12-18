@@ -108,6 +108,7 @@ fun MessageBubble(
     onContinue: (() -> Unit)? = null,
     onResume: (() -> Unit)? = null,
     onEdit: (() -> Unit)? = null,
+    onQuote: (() -> Unit)? = null,
     isSpeaking: Boolean = false,
     onToggleSpeak: (() -> Unit)? = null
 ) {
@@ -229,6 +230,14 @@ fun MessageBubble(
                         tint = if (copied) du.accentOk else du.textDim,
                         onClick = ::copyMessageText
                     )
+                    onQuote?.takeIf { message.text.isNotBlank() }?.let { quote ->
+                        MessageActionIcon(
+                            icon = AppIcons.Quote,
+                            description = tr("Цитировать", "Quote"),
+                            tint = du.textDim,
+                            onClick = quote
+                        )
+                    }
                     onEdit?.let {
                         MessageActionIcon(
                             icon = AppIcons.Edit,
@@ -414,6 +423,14 @@ fun MessageBubble(
                             tint = if (copied) du.accentOk else du.textDim,
                             onClick = ::copyMessageText
                         )
+                        onQuote?.takeIf { message.text.isNotBlank() }?.let { quote ->
+                            MessageActionIcon(
+                                icon = AppIcons.Quote,
+                                description = tr("Цитировать", "Quote"),
+                                tint = du.textDim,
+                                onClick = quote
+                            )
+                        }
                         onRegenerate?.let {
                             MessageActionIcon(
                                 icon = AppIcons.Refresh,

@@ -1,0 +1,98 @@
+{
+  "api": 1,
+  "id": "shizuku_adb",
+  "name": "Телефон (Shizuku)",
+  "version": "1.0.0",
+  "description": "Управление экраном и ADB-командами через Shizuku со сжатым списком элементов.",
+  "category": "Система",
+  "recommended": true,
+  "base_url": "",
+  "auth": {
+    "type": "none"
+  },
+  "hosts": [],
+  "tools": [
+    {
+      "name": "screen",
+      "title": "Снимок экрана (UI)",
+      "description": "Сжатый список видимых элементов с ID и координатами. Используй filter для экономии токенов.",
+      "risk": "read",
+      "params": {
+        "filter": {
+          "type": "string",
+          "required": false,
+          "description": "Подстрока для фильтрации элементов"
+        },
+        "max_items": {
+          "type": "integer",
+          "required": false,
+          "default": "45",
+          "description": "Макс. число элементов (5-80)"
+        }
+      },
+      "request": {
+        "method": "LOCAL",
+        "path": "/shizuku/screen"
+      },
+      "response": {
+        "max_chars": 2600
+      }
+    },
+    {
+      "name": "act",
+      "title": "Действие на телефоне",
+      "description": "op: tap (по id или x,y), type (text + опционально id), key (BACK/HOME/ENTER/RECENTS), swipe (x,y,x2,y2), open (package), shell (команда). refresh=true вернёт обновлённый экран сразу.",
+      "risk": "write",
+      "params": {
+        "op": {
+          "type": "string",
+          "required": true,
+          "description": "tap | type | key | swipe | open | shell"
+        },
+        "id": {
+          "type": "integer",
+          "required": false,
+          "description": "ID элемента из последнего screen"
+        },
+        "text": {
+          "type": "string",
+          "required": false,
+          "description": "Текст, клавиша, пакет или shell-команда"
+        },
+        "x": {
+          "type": "integer",
+          "required": false,
+          "description": "X координата"
+        },
+        "y": {
+          "type": "integer",
+          "required": false,
+          "description": "Y координата"
+        },
+        "x2": {
+          "type": "integer",
+          "required": false,
+          "description": "Конечный X для swipe"
+        },
+        "y2": {
+          "type": "integer",
+          "required": false,
+          "description": "Конечный Y для swipe"
+        },
+        "refresh": {
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "Вернуть сжатый экран после действия"
+        }
+      },
+      "request": {
+        "method": "LOCAL",
+        "path": "/shizuku/act"
+      },
+      "response": {
+        "max_chars": 2800
+      }
+    }
+  ]
+}

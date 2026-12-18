@@ -42,6 +42,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import com.example.deepseekclient.data.Workspace
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
@@ -56,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +73,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,9 +91,19 @@ fun ChatScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val hostView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current
     val du = MaterialTheme.deepUpgrade
+    val quoteTextToolbar = remember(hostView) {
+        QuoteTextToolbar(
+            view = hostView,
+            isEnglishProvider = { AppI18n.isEnglish },
+            onQuoteSelected = { selected ->
+                viewModel.quoteMessageText(selected)
+            }
+        )
+    }
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -100,12 +114,14 @@ fun ChatScreen(
 
     var showMoreMenu by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var settingsInitialSection by remember { mutableStateOf<SettingsSection?>(null) }
     var showConnectorsPage by remember { mutableStateOf(false) }
     var showManualIdDialog by remember { mutableStateOf(false) }
     var showDeleteAllDialog by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var showTextAttachModal by remember { mutableStateOf(false) }
     var editingMessage by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var quotingMessageText by remember { mutableStateOf<String?>(null) }
     var inAppPickerKind by remember { mutableStateOf<PickerTargetKind?>(null) }
     var showWorkspaceModal by remember { mutableStateOf(false) }
     var editingWorkspace by remember { mutableStateOf<Workspace?>(null) }
@@ -155,6 +171,13 @@ fun ChatScreen(
             viewModel.startLiveMode()
         } else {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(viewModel.pendingWidgetLiveVoice) {
+        if (viewModel.pendingWidgetLiveVoice) {
+            viewModel.consumePendingWidgetLiveVoice()
+            openLiveVoice()
         }
     }
 
@@ -366,6 +389,7 @@ fun ChatScreen(
                 onOpenSettings = {
                     scope.launch { drawerState.close() }
                     viewModel.refreshTokenStats()
+                    settingsInitialSection = null
                     showSettingsDialog = true
                 },
                 onLogout = {
@@ -444,8 +468,25 @@ fun ChatScreen(
                     }
                 }
 
-                if (viewModel.messages.isNotEmpty() || viewModel.streaming) {
-                    TopUsageBadge(usage = viewModel.liveMetrics)
+                TopUsageBadgeSlot(viewModel = viewModel)
+
+                Surface(
+                    shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                    color = if (viewModel.temporaryChatMode) du.bgSurfaceSub else Color.Transparent,
+                    border = if (viewModel.temporaryChatMode) BorderStroke(1.dp, du.borderDefault) else null,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                        .clickable(enabled = !viewModel.streaming) { viewModel.toggleTemporaryChat() }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = AppIcons.Incognito,
+                            contentDescription = tr("Временный чат", "Temporary chat"),
+                            tint = if (viewModel.temporaryChatMode) du.textPrimary else du.textMuted,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                 }
 
                 Box {
@@ -492,6 +533,7 @@ fun ChatScreen(
                             onClick = {
                                 showMoreMenu = false
                                 viewModel.refreshTokenStats()
+                                settingsInitialSection = null
                                 showSettingsDialog = true
                             }
                         )
@@ -529,6 +571,12 @@ fun ChatScreen(
                             awaitPointerEventScope {
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Final)
+                                    if (viewModel.messages.isNotEmpty()) {
+                                        if (touchController.pressed) {
+                                            touchController.updateTouch(-9999f, -9999f, isDown = false)
+                                        }
+                                        continue
+                                    }
                                     val change = event.changes.firstOrNull()
                                     if (change != null && change.pressed) {
                                         touchController.updateTouch(change.position.x, change.position.y, isDown = true)
@@ -607,7 +655,66 @@ fun ChatScreen(
                         }
 
                         AnimatedVisibility(
-                            visible = viewModel.errorText != null,
+                            visible = viewModel.temporaryChatMode,
+                            enter = fadeIn(tween(180, easing = bannerEase)) + expandVertically(tween(200, easing = bannerEase)),
+                            exit = fadeOut(tween(140, easing = bannerEase)) + shrinkVertically(tween(160, easing = bannerEase))
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                                color = du.bgSurface,
+                                border = BorderStroke(1.dp, du.borderSubtle)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Incognito,
+                                        contentDescription = null,
+                                        tint = du.textPrimary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = tr(
+                                            "Временный чат · без памяти, удаляется при выходе",
+                                            "Temporary chat · no memory, deleted on exit"
+                                        ),
+                                        color = du.textBody,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = viewModel.limitError != null,
+                            enter = fadeIn(tween(200, easing = bannerEase)) + expandVertically(tween(220, easing = bannerEase)),
+                            exit = fadeOut(tween(150, easing = bannerEase)) + shrinkVertically(tween(180, easing = bannerEase))
+                        ) {
+                            viewModel.limitError?.let { limitErr ->
+                                ChatLimitErrorBanner(
+                                    error = limitErr,
+                                    onOpenLimits = {
+                                        viewModel.refreshTokenStats()
+                                        viewModel.refreshServerStatus(force = true)
+                                        settingsInitialSection = SettingsSection.LIMITS
+                                        showSettingsDialog = true
+                                    },
+                                    onStartNewChat = { viewModel.startNewChat() },
+                                    onDismiss = viewModel::dismissError
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = viewModel.errorText != null && viewModel.limitError == null,
                             enter = fadeIn(tween(200, easing = bannerEase)) + expandVertically(tween(220, easing = bannerEase)),
                             exit = fadeOut(tween(150, easing = bannerEase)) + shrinkVertically(tween(180, easing = bannerEase))
                         ) {
@@ -649,6 +756,7 @@ fun ChatScreen(
                                 })
                             }
                         } else {
+                            CompositionLocalProvider(LocalTextToolbar provides quoteTextToolbar) {
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -670,6 +778,14 @@ fun ChatScreen(
                                         onEdit = {
                                             editingMessage = index to message.text
                                         },
+                                        onQuote = {
+                                            val segs = com.example.deepseekclient.data.QuoteSupport.extractSegments(message.text)
+                                            if (segs.size <= 1 && message.text.length <= 280) {
+                                                viewModel.quoteMessageText(message.text)
+                                            } else {
+                                                quotingMessageText = message.text
+                                            }
+                                        },
                                         isSpeaking = message.messageId != null && message.messageId == viewModel.speakingMessageId,
                                         onToggleSpeak = { viewModel.toggleSpeakMessage(index) }
                                     )
@@ -678,30 +794,13 @@ fun ChatScreen(
                                     Box(modifier = Modifier.fillMaxWidth().size(1.dp))
                                 }
                             }
+                            }
                         }
 
-                        DeepUpgradeComposer(
-                            prompt = viewModel.prompt,
-                            onPromptChange = viewModel::onPromptChanged,
-                            attachments = viewModel.attachments,
-                            onRemoveAttachment = viewModel::removeAttachment,
+                        ChatComposerSlot(
+                            viewModel = viewModel,
                             onOpenAttachSheet = { showAttachSheet = true },
-                            thinkingEnabled = viewModel.thinkingEnabled,
-                            onToggleThinking = { viewModel.thinkingEnabled = !viewModel.thinkingEnabled },
-                            reasoningLevel = viewModel.reasoningLevel,
-                            onReasoningLevelChange = { level ->
-                                viewModel.changeReasoningLevel(level)
-                                if (!viewModel.thinkingEnabled) viewModel.thinkingEnabled = true
-                            },
-                            searchEnabled = viewModel.searchEnabled,
-                            onToggleSearch = { viewModel.searchEnabled = !viewModel.searchEnabled },
-                            agentEnabled = viewModel.agentEnabled,
-                            onToggleAgent = viewModel::toggleAgentMode,
-                            streaming = viewModel.streaming,
-                            streamStageLabel = viewModel.currentStreamStageLabel(),
-                            onOpenLiveVoice = ::openLiveVoice,
-                            onSend = viewModel::sendPrompt,
-                            onStop = viewModel::stopCurrentStream
+                            onOpenLiveVoice = ::openLiveVoice
                         )
                     }
                 }
@@ -741,6 +840,11 @@ fun ChatScreen(
                 initialToolResultDelayMs = viewModel.toolResultDelayMs,
                 tokenStats = viewModel.tokenStats,
                 onClearTokenStats = viewModel::clearTokenStats,
+                initialSection = settingsInitialSection,
+                serverChatStatus = viewModel.serverChatStatus,
+                loadingServerStatus = viewModel.loadingServerStatus,
+                serverStatusError = viewModel.serverStatusError,
+                onRefreshServerStatus = { viewModel.refreshServerStatus(force = true) },
                 onSave = { autoApprove, timeoutSec, language, memory, autoMemory, photoMode, fileMode, pickers, uiScale, appLang, economyEnabled, concise, limitsEnabled, limit5h, limitDaily, limitMonthly, toolDelayMs ->
                     viewModel.saveSettings(
                         autoApprove = autoApprove,
@@ -762,8 +866,12 @@ fun ChatScreen(
                         toolDelayMs = toolDelayMs
                     )
                     showSettingsDialog = false
+                    settingsInitialSection = null
                 },
-                onDismiss = { showSettingsDialog = false }
+                onDismiss = {
+                    showSettingsDialog = false
+                    settingsInitialSection = null
+                }
             )
         }
 
@@ -842,6 +950,17 @@ fun ChatScreen(
         )
     }
 
+    quotingMessageText?.let { rawText ->
+        QuoteSnippetDialog(
+            messageText = rawText,
+            onSelect = { chosen ->
+                quotingMessageText = null
+                viewModel.quoteMessageText(chosen)
+            },
+            onDismiss = { quotingMessageText = null }
+        )
+    }
+
     if (showAttachSheet) {
         AttachMenuBottomSheet(
             onPickText = { showTextAttachModal = true },
@@ -901,4 +1020,44 @@ fun ChatScreen(
             onDismiss = { showWorkspaceModal = false }
         )
     }
+}
+
+@Composable
+private fun TopUsageBadgeSlot(viewModel: ChatViewModel) {
+    if (viewModel.messages.isNotEmpty() || viewModel.streaming) {
+        TopUsageBadge(usage = viewModel.liveMetrics)
+    }
+}
+
+@Composable
+private fun ChatComposerSlot(
+    viewModel: ChatViewModel,
+    onOpenAttachSheet: () -> Unit,
+    onOpenLiveVoice: () -> Unit
+) {
+    DeepUpgradeComposer(
+        prompt = viewModel.prompt,
+        onPromptChange = viewModel::onPromptChanged,
+        attachments = viewModel.attachments,
+        onRemoveAttachment = viewModel::removeAttachment,
+        onOpenAttachSheet = onOpenAttachSheet,
+        quotedText = viewModel.quotedText,
+        onClearQuote = viewModel::clearQuotedText,
+        thinkingEnabled = viewModel.thinkingEnabled,
+        onToggleThinking = { viewModel.thinkingEnabled = !viewModel.thinkingEnabled },
+        reasoningLevel = viewModel.reasoningLevel,
+        onReasoningLevelChange = { level ->
+            viewModel.changeReasoningLevel(level)
+            if (!viewModel.thinkingEnabled) viewModel.thinkingEnabled = true
+        },
+        searchEnabled = viewModel.searchEnabled,
+        onToggleSearch = { viewModel.searchEnabled = !viewModel.searchEnabled },
+        agentEnabled = viewModel.agentEnabled,
+        onToggleAgent = viewModel::toggleAgentMode,
+        streaming = viewModel.streaming,
+        streamStageLabel = viewModel.currentStreamStageLabel(),
+        onOpenLiveVoice = onOpenLiveVoice,
+        onSend = viewModel::sendPrompt,
+        onStop = viewModel::stopCurrentStream
+    )
 }

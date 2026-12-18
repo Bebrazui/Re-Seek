@@ -6,9 +6,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Bebrazui/Re-Seek?style=flat-square)](https://github.com/Bebrazui/Re-Seek/releases)
 
-Independent native Android client for DeepSeek in Kotlin and Jetpack Compose — built around the direct SSE/WebSocket protocol with an embedded Alpine Linux `proot` agent, Live Voice mode without third-party API keys, declarative HTTPS connectors, selective cross-chat memory, and sandboxed HTML/SVG artifact previews.
+Native Android client for DeepSeek in Kotlin and Jetpack Compose — built directly on the SSE/WebSocket protocol with an embedded Alpine Linux `proot` shell agent, Shizuku phone automation, a system Digital Assistant floating overlay, Live Voice without third-party API keys, declarative HTTPS connectors, selective cross-chat memory, and sandboxed HTML/SVG artifact previews.
 
-**[Download Latest APK (`v0.4.0`)](https://github.com/Bebrazui/Re-Seek/releases/latest)** · **No telemetry, no bloat, Android 8.0+ (`arm64-v8a`)**
+**[Download Latest APK (`v0.5.0`)](https://github.com/Bebrazui/Re-Seek/releases/latest)** · **No telemetry · Android 8.0+ (`arm64-v8a`)**
 
 ---
 
@@ -16,31 +16,20 @@ Independent native Android client for DeepSeek in Kotlin and Jetpack Compose —
 
 | Chat & Composer | Attachments Sheet | Connectors Catalog | Settings & Controls |
 | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/chat.png" width="210" alt="Chat screen with ASCII backdrop"/> | <img src="docs/screenshots/attachments.png" width="210" alt="Attachments menu"/> | <img src="docs/screenshots/connectors.png" width="210" alt="Declarative connectors catalog"/> | <img src="docs/screenshots/settings.png" width="210" alt="Full-screen settings"/> |
+| <img src="docs/screenshots/chat.png" width="210" alt="Chat screen with ASCII backdrop"/> | <img src="docs/screenshots/attachments.png" width="210" alt="Attachments menu"/> | <img src="docs/screenshots/connectors.png" width="210" alt="Declarative connectors catalog"/> | <img src="docs/screenshots/settings.png" width="210" alt="Settings screen"/> |
 
 ---
 
-## Why Re:seek
+## What Makes Re:seek Different
 
-- **Live Voice Mode & On-Demand Answer Speech (Built-In ASR + TTS):** Real-time WebSocket voice conversations with a 180 Hz high-pass, ZCR, and crest-factor VAD noise gate + barge-in, plus one-tap **Speak/Stop** playback directly on any assistant message using DeepSeek's native TTS stream. No third-party keys required.
-- **Minimal FreeHand-Style Alpine `proot` Agent:** Runs a single streamlined `shell` tool inside an embedded `aarch64` Alpine Linux rootfs (`ash`, `apk`, `/sdcard` access, up to 48 steps with live context/time telemetry), clickable file and folder cards (folders automatically bundle to `.zip` on download), and clean multi-step turn merging.
-- **Custom & Bundled HTTPS Connectors (With or Without Agent):** Built-in packs for GitHub, Gmail, Google Calendar, Notion, Telegram, and Open-Meteo with bundled monochrome SVG icons, plus one-click import of custom connector packs from `.zip` archives or `https://` links (with mandatory host/tool inspection before install), strict host allowlists, Keystore-encrypted tokens, and untrusted-output isolation.
-- **Unified Reasoning, Search & Tool Timeline:** Preserves interleaved `THINK`, `SEARCH`, and `TOOL` blocks in chronological order (`ChatStreamBlock`), rendering connector SVGs inline and collapsing multi-step traces cleanly into a compact expandable **Work** group.
-- **Selective Auto-Memory, App i18n & Workspaces:** Cross-chat `memory.save` / `memory.forget` bounded to 16 short facts (`<= 120` chars each, `<= 1200` total) with deduplication, Russian/English/System UI switching (`AppI18n`), isolated project workspaces, back-gesture to start a fresh chat, and full-text chat message search.
-- **Sandboxed Artifact Preview:** Live HTML/SVG preview inside a locked-down `WebView` (`allowFileAccess = false`, `allowContentAccess = false`, `domStorageEnabled = false`) with Code/Preview toggle and fullscreen mode.
-- **Zero-Allocation PoW & Fast SSE:** Direct `BufferedSource` SSE streaming, O(N) delta reduction, session pre-warming, and a multi-threaded `DeepSeekHashV1` Proof-of-Work solver.
-
----
-
-## Core Capabilities
-
-| Area | Implementation |
-| :--- | :--- |
-| **Protocol & Auth** | Encrypted credential exchange (AES-128-CBC + RSA-OAEP SHA-256), Email/SMS verification, MFA handling, interactive hCaptcha & Shumei SDK integration, Keystore AES-256-GCM token and cookie storage. |
-| **Streaming & Timeline** | O(N) `DeepSeekDeltaReducer`, interleaved `THINK`/`SEARCH`/`RESPONSE` block preservation (`ChatStreamBlock`), collapsible compact timeline groups, and 16 ms paced rendering. |
-| **Search & Navigation** | Inverted-token full-text chat index (`ChatSearchIndexStore`) persisted on device for searching messages and snippets directly from the drawer. |
-| **Agent & Connectors** | Sandboxed `proot` Alpine execution + manifest-driven `ConnectorRuntime` (`https://` only, redirect-free, path traversal guards, host-bound Keystore credentials). |
-| **UI & Ergonomics** | Dark and light neutral-graphite themes, interactive ASCII canvas, `easeOut` micro-transitions, global UI scale (`80%–125%`), Markdown code blocks & tables, and custom photo/file pickers. |
+- **Phone Control via Shizuku (`shizuku_adb`):** Built-in connector powered by Shizuku 13 (`bindUserService`, UID 2000) that compresses verbose 40 KB `uiautomator` dumps on-device into an indexed ~400-token UI map (`tap` by element ID, Unicode `type`, `swipe`, `key`, `open`, `shell`, and single-turn `refresh`).
+- **System Digital Assistant & Home Widget:** Register Re:seek as Android's default Digital Assistant (`VoiceInteractionService` + `ACTION_ASSIST`) to summon a floating command dock over any app with a monochrome deforming-grid reveal, or launch new chat, temporary chat, and Live Voice straight from the home screen widget.
+- **Alpine Linux `proot` Shell Agent:** Streamlined `shell` tool inside an embedded `aarch64` Alpine rootfs (`ash`, `apk`, `/sdcard` access, up to 48 steps, automatic `resume_stream` / `continue` recovery, `code 26` session resync, clickable file/folder cards with auto-ZIP download).
+- **Live Voice & Native TTS:** Full-duplex WebSocket voice mode with 180 Hz high-pass + ZCR + crest-factor VAD noise gate and barge-in, plus one-tap **Speak/Stop** on any message via DeepSeek's native TTS stream.
+- **Native Selection Quote Reply & Temporary Chat:** Highlight any fragment in a message to get a native **Quote** button right next to Copy in Android's floating toolbar, or toggle **Temporary Chat** to skip memory injection/indexing and delete the session on exit.
+- **Server Limits Dashboard & 2-Screen Settings:** Live server quota/mute inspection (`/api/v0/chat/status`), structured limit error cards in chat with reset countdowns, local 5h/daily/monthly token budgets, and a clean two-level Settings hierarchy.
+- **Declarative HTTPS Connectors:** Bundled packs for Shizuku, GitHub, Gmail, Google Calendar, Notion, Telegram, and Open-Meteo plus one-click `.zip` / `https://` pack import with mandatory host/tool inspection, Keystore-encrypted tokens, and `UNTRUSTED_DATA` isolation.
+- **Reasoning Controls, Token Economy & Sandboxed Previews:** Adjustable reasoning depth, code syntax highlighting with one-tap Downloads export, selective cross-chat memory + workspaces, full-text message search, and locked-down HTML/SVG `WebView` previews.
 
 ---
 
@@ -48,27 +37,27 @@ Independent native Android client for DeepSeek in Kotlin and Jetpack Compose —
 
 ```mermaid
 flowchart TD
-    UI["Compose UI\nChatScreen · AuthScreen · LiveVoiceScreen · ConnectorsScreen"] --> VM["ChatViewModel"]
+    UI["Compose UI\nChatScreen · AuthScreen · LiveVoiceScreen · ConnectorsScreen · AssistOverlay"] --> VM["ChatViewModel"]
     VM --> REPO["Chat & Voice Repositories\nChatRepository · DeepSeekAuthRepository · DeepSeekVoiceRepository"]
     VM --> TOOLS["Agent & Memory Layer\nAgentToolEngine · MemoryWorkspaceStore · ChatSearchIndexStore"]
     REPO --> NET["Transport & Protocol\nDeepSeekTransport · SseStreamClient · DeepSeekDeltaReducer · DeepSeekPowSolver"]
     TOOLS --> ALPINE["Alpine proot Runtime\nAlpineShellRuntime"]
-    TOOLS --> CONN["Connector Runtime\nConnectorRepository · ConnectorRuntime · ConnectorSecretStore"]
-    UI --> PREVIEW["Sandboxed Preview\nArtifactPreview · MarkdownText"]
+    TOOLS --> CONN["Connectors & Shizuku\nConnectorRepository · ConnectorRuntime · ShizukuPhoneBridge"]
+    UI --> PREVIEW["Sandboxed Preview & Widgets\nArtifactPreview · MarkdownText · ReSeekWidgetProvider"]
 ```
 
-### Key Modules
+### Modules
 
-- **Application (`app/`):** Jetpack Compose UI, `ChatViewModel`, OkHttp SSE/WebSocket transport, AES-256-GCM Keystore vault, Alpine rootfs extractor & executor, connector engine + ZIP/HTTPS importer, search index, and 99-test unit suite.
+- **Application (`app/`):** Jetpack Compose UI, `ChatViewModel`, OkHttp SSE/WebSocket transport, AES-256-GCM Keystore vault, Alpine rootfs runtime, Shizuku `UserService` bridge, declarative connector engine, Digital Assistant overlay, home widget, and unit test suite.
 - **Anti-fraud Bridge (`shumei/`):** Local Android library module (`com.ishumei.smantifraud`) integrating genuine device identity signals without bypassing verification checks.
 
 ---
 
 ## Security Highlights
 
-- **Keystore-Backed Secrets:** Session tokens, HTTP cookies, MFA tickets, and connector credentials are encrypted in Android Keystore (AES-256-GCM) with `android:allowBackup="false"`. Connector secrets are bound to the manifest's verified `hosts` allowlist.
-- **Hardened Extractors & Parsers:** `TarGzExtractor` rejects dangling symlinks, hardlinks outside target root, and oversized PAX/ustar metadata; `DeepSeekToolParser` executes only strict ```` ```json:tool ```` / DSML invocations with untrusted-data tagging on external tool output.
-- **Sandboxed Previews:** Rendered HTML/SVG artifacts run without file, content URI, or DOM storage access.
+- **Keystore-Backed Secrets:** Session tokens, HTTP cookies, MFA tickets, and connector credentials are encrypted in Android Keystore (AES-256-GCM) with `android:allowBackup="false"`.
+- **Hardened Boundaries:** `LOCAL` connector execution is restricted exclusively to the bundled `shizuku_adb` pack; third-party imported packs are strictly limited to HTTPS + verified `hosts` allowlists. `TarGzExtractor` rejects dangling symlinks, hardlinks outside root, and oversized headers.
+- **Sandboxed Previews:** Rendered HTML/SVG artifacts run with `allowFileAccess = false`, `allowContentAccess = false`, and `domStorageEnabled = false`.
 - **No Anti-Bot Bypass:** CAPTCHA, MFA, GuestPoW, ChatPoW, and Shumei follow official client flows and prompt the user interactively when verification is needed.
 
 ---
@@ -77,8 +66,8 @@ flowchart TD
 
 ### Option 1: Install Prebuilt APK
 
-1. Open [GitHub Releases](https://github.com/Bebrazui/Re-Seek/releases).
-2. Download `Re-seek-v0.4.0-arm64.apk` (Android 8.0+ / `arm64-v8a`).
+1. Open [GitHub Releases](https://github.com/Bebrazui/Re-Seek/releases/latest).
+2. Download `Re-seek-v0.5.0-arm64.apk` (Android 8.0+ / `arm64-v8a`).
 3. Install on your device and sign in with your DeepSeek account.
 
 ### Option 2: Build from Source
@@ -98,8 +87,6 @@ flowchart TD
 
 To sign a release build via Gradle, export:
 `RE_SEEK_KEYSTORE_PATH`, `RE_SEEK_KEYSTORE_PASSWORD`, `RE_SEEK_KEY_ALIAS`, `RE_SEEK_KEY_PASSWORD`.
-
-Built APKs are written under `app/build/outputs/apk/`.
 
 ---
 

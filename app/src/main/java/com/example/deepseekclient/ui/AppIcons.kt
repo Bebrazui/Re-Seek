@@ -605,6 +605,86 @@ object AppIcons {
         }
     }
 
+    val ChevronRight: ImageVector by lazy {
+        stroke16("ChevronRight", strokeWidth = 1.5f) {
+            moveTo(6f, 3.5f)
+            lineTo(10.5f, 8f)
+            lineTo(6f, 12.5f)
+        }
+    }
+
+    val Gauge: ImageVector by lazy {
+        stroke16("Gauge", strokeWidth = 1.35f) {
+            moveTo(2.4f, 11.4f)
+            curveTo(1.7f, 8.2f, 3.7f, 4.4f, 8f, 4.4f)
+            curveTo(12.3f, 4.4f, 14.3f, 8.2f, 13.6f, 11.4f)
+            moveTo(8f, 10.6f)
+            lineTo(10.8f, 7.2f)
+            moveTo(7.2f, 11.2f)
+            lineTo(8.8f, 11.2f)
+        }
+    }
+
+    val AlertCircle: ImageVector by lazy {
+        stroke16("AlertCircle", strokeWidth = 1.35f) {
+            moveTo(8f, 2.2f)
+            curveTo(11.2f, 2.2f, 13.8f, 4.8f, 13.8f, 8f)
+            curveTo(13.8f, 11.2f, 11.2f, 13.8f, 8f, 13.8f)
+            curveTo(4.8f, 13.8f, 2.2f, 11.2f, 2.2f, 8f)
+            curveTo(2.2f, 4.8f, 4.8f, 2.2f, 8f, 2.2f)
+            close()
+            moveTo(8f, 5.2f)
+            verticalLineTo(8.4f)
+            moveTo(8f, 10.7f)
+            verticalLineTo(10.9f)
+        }
+    }
+
+    val Quote: ImageVector by lazy {
+        stroke16("Quote", strokeWidth = 1.35f) {
+            moveTo(3.2f, 6.2f)
+            horizontalLineTo(6.8f)
+            verticalLineTo(9.4f)
+            curveTo(6.8f, 11.1f, 5.6f, 12.1f, 3.8f, 12.5f)
+            moveTo(3.2f, 6.2f)
+            verticalLineTo(9.2f)
+            horizontalLineTo(6.8f)
+            moveTo(9.2f, 6.2f)
+            horizontalLineTo(12.8f)
+            verticalLineTo(9.4f)
+            curveTo(12.8f, 11.1f, 11.6f, 12.1f, 9.8f, 12.5f)
+            moveTo(9.2f, 6.2f)
+            verticalLineTo(9.2f)
+            horizontalLineTo(12.8f)
+        }
+    }
+
+    val Incognito: ImageVector by lazy {
+        stroke16("Incognito", strokeWidth = 1.35f) {
+            moveTo(2.4f, 7.6f)
+            horizontalLineTo(13.6f)
+            moveTo(4.2f, 7.6f)
+            lineTo(5.3f, 3.6f)
+            lineTo(8f, 4.4f)
+            lineTo(10.7f, 3.6f)
+            lineTo(11.8f, 7.6f)
+            moveTo(5.4f, 10.2f)
+            curveTo(6.4f, 10.2f, 7.1f, 10.9f, 7.1f, 11.8f)
+            curveTo(7.1f, 12.7f, 6.4f, 13.4f, 5.4f, 13.4f)
+            curveTo(4.4f, 13.4f, 3.7f, 12.7f, 3.7f, 11.8f)
+            curveTo(3.7f, 10.9f, 4.4f, 10.2f, 5.4f, 10.2f)
+            close()
+            moveTo(10.6f, 10.2f)
+            curveTo(11.6f, 10.2f, 12.3f, 10.9f, 12.3f, 11.8f)
+            curveTo(12.3f, 12.7f, 11.6f, 13.4f, 10.6f, 13.4f)
+            curveTo(9.6f, 13.4f, 8.9f, 12.7f, 8.9f, 11.8f)
+            curveTo(8.9f, 10.9f, 9.6f, 10.2f, 10.6f, 10.2f)
+            close()
+            moveTo(7.1f, 11.6f)
+            horizontalLineTo(8.9f)
+        }
+    }
+
     private fun stroke16(
         name: String,
         strokeWidth: Float = 1.5f,

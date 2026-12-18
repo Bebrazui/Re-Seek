@@ -90,12 +90,14 @@ class ConnectorRepository(context: Context) {
             appendLine("[КОННЕКТОРЫ]")
             if (includeLocalPaths) {
                 appendLine(
-                    "Вызывай инструменты `<id>.<tool>` через ```json:tool {\"tool\":\"<id>.<tool>\", ...} ``` " +
-                        "(или DSML); схемы и README — в /app_files/connectors/<id>/."
+                    "Вызывай инструменты `<id>.<tool>` отдельным блоком (JSON с новой строки после json:tool):\n" +
+                        "```json:tool\n{\"tool\":\"<id>.<tool>\"}\n```\n" +
+                        "Схемы и README — в /app_files/connectors/<id>/."
                 )
             } else {
                 appendLine(
-                    "Есть реальный доступ к внешним сервисам: выведи ```json:tool {\"tool\":\"<id>.<tool>\"} ``` " +
+                    "Есть реальный доступ к внешним сервисам: выведи блок (JSON с новой строки после json:tool):\n" +
+                        "```json:tool\n{\"tool\":\"<id>.<tool>\"}\n```\n" +
                         "и дождись [TOOL OUTPUT]."
                 )
             }

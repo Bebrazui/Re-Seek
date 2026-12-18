@@ -1,5 +1,6 @@
 package com.example.deepseekclient.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -20,6 +21,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -140,6 +143,7 @@ import com.example.deepseekclient.data.ChatSession
 import com.example.deepseekclient.data.MemoryFact
 import com.example.deepseekclient.data.MemoryFactPolicy
 import com.example.deepseekclient.data.ReasoningLevels
+import com.example.deepseekclient.data.ServerChatStatus
 import com.example.deepseekclient.data.TokenDayStats
 import com.example.deepseekclient.data.TokenEconomy
 import com.example.deepseekclient.data.TokenStatsSnapshot
@@ -1020,6 +1024,8 @@ fun DeepUpgradeComposer(
     attachments: List<ChatAttachment>,
     onRemoveAttachment: (String) -> Unit,
     onOpenAttachSheet: () -> Unit,
+    quotedText: String? = null,
+    onClearQuote: () -> Unit = {},
     thinkingEnabled: Boolean,
     onToggleThinking: () -> Unit,
     reasoningLevel: Int = ReasoningLevels.DEFAULT_LEVEL,
@@ -1074,6 +1080,64 @@ fun DeepUpgradeComposer(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                AnimatedVisibility(
+                    visible = !quotedText.isNullOrBlank(),
+                    enter = fadeIn(tween(180, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))) +
+                        expandVertically(tween(200, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))),
+                    exit = fadeOut(tween(130, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))) +
+                        shrinkVertically(tween(150, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)))
+                ) {
+                    val q = quotedText.orEmpty()
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                        color = du.bgCode,
+                        border = BorderStroke(1.dp, du.borderSubtle)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(1.dp))
+                                    .background(du.textMuted)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr("Цитата", "Quote"),
+                                    color = du.textMuted,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = q.replace('\n', ' '),
+                                    color = du.textBody,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = onClearQuote,
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Close,
+                                    contentDescription = tr("Убрать цитату", "Remove quote"),
+                                    tint = du.textDim,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 AnimatedVisibility(
                     visible = attachments.isNotEmpty(),
                     enter = fadeIn(tween(200, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f))) +
@@ -2148,6 +2212,11 @@ fun DeepUpgradeSettingsScreen(
     initialToolResultDelayMs: Int = TokenEconomy.DEFAULT_TOOL_RESULT_DELAY_MS,
     tokenStats: TokenStatsSnapshot = TokenStatsSnapshot(),
     onClearTokenStats: () -> Unit = {},
+    initialSection: SettingsSection? = null,
+    serverChatStatus: ServerChatStatus? = null,
+    loadingServerStatus: Boolean = false,
+    serverStatusError: String? = null,
+    onRefreshServerStatus: () -> Unit = {},
     onSave: (
         autoApprove: Boolean,
         timeoutSec: Int,
@@ -2170,7 +2239,7 @@ fun DeepUpgradeSettingsScreen(
     onDismiss: () -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
-    var activeTab by remember { mutableIntStateOf(0) }
+    var selectedSection by remember(initialSection) { mutableStateOf(initialSection) }
     var autoApprove by remember(initialAutoApprove) { mutableStateOf(initialAutoApprove) }
     var timeoutDraft by remember(initialTimeoutSec) { mutableStateOf(initialTimeoutSec.toString()) }
     var uiScaleDraft by remember(initialUiScale) { mutableFloatStateOf(initialUiScale.coerceIn(0.80f, 1.25f)) }
@@ -2203,6 +2272,16 @@ fun DeepUpgradeSettingsScreen(
     var customPickersDraft by remember(initialCustomPickers) { mutableStateOf(initialCustomPickers) }
     var addPickerForKind by remember { mutableStateOf<PickerTargetKind?>(null) }
 
+    BackHandler(enabled = selectedSection != null) {
+        selectedSection = null
+    }
+
+    LaunchedEffect(selectedSection) {
+        if (selectedSection == SettingsSection.LIMITS || serverChatStatus == null) {
+            onRefreshServerStatus()
+        }
+    }
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = du.bgPage
@@ -2221,7 +2300,13 @@ fun DeepUpgradeSettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 IconButton(
-                    onClick = onDismiss,
+                    onClick = {
+                        if (selectedSection != null) {
+                            selectedSection = null
+                        } else {
+                            onDismiss()
+                        }
+                    },
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
@@ -2232,7 +2317,7 @@ fun DeepUpgradeSettingsScreen(
                     )
                 }
                 Text(
-                    text = tr("Настройки", "Settings"),
+                    text = selectedSection?.displayTitle() ?: tr("Настройки", "Settings"),
                     color = du.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -2262,35 +2347,28 @@ fun DeepUpgradeSettingsScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 12.dp)
-                    .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
-                    .background(du.bgCode)
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                SettingsTabPill(tr("Основное", "General"), selected = activeTab == 0, modifier = Modifier.weight(1f)) { activeTab = 0 }
-                SettingsTabPill(tr("Память", "Memory"), selected = activeTab == 1, modifier = Modifier.weight(1f)) { activeTab = 1 }
-                SettingsTabPill(tr("Выбор", "Pickers"), selected = activeTab == 2, modifier = Modifier.weight(1f)) { activeTab = 2 }
-                SettingsTabPill(tr("Статистика", "Usage"), selected = activeTab == 3, modifier = Modifier.weight(1f)) { activeTab = 3 }
-            }
-
             HorizontalDivider(color = du.borderSubtle)
 
-            val settingsTabEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+            val settingsNavEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
             AnimatedContent(
-                targetState = activeTab,
+                targetState = selectedSection,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 transitionSpec = {
-                    (fadeIn(tween(200, easing = settingsTabEase)) togetherWith
-                        fadeOut(tween(140, easing = settingsTabEase)))
-                        .using(SizeTransform(clip = false))
+                    val enteringDetail = targetState != null && initialState == null
+                    if (enteringDetail) {
+                        (slideInHorizontally(tween(220, easing = settingsNavEase)) { it / 6 } +
+                            fadeIn(tween(200, easing = settingsNavEase))) togetherWith
+                            (slideOutHorizontally(tween(180, easing = settingsNavEase)) { -it / 10 } +
+                                fadeOut(tween(140, easing = settingsNavEase)))
+                    } else {
+                        (slideInHorizontally(tween(220, easing = settingsNavEase)) { -it / 6 } +
+                            fadeIn(tween(200, easing = settingsNavEase))) togetherWith
+                            (slideOutHorizontally(tween(180, easing = settingsNavEase)) { it / 10 } +
+                                fadeOut(tween(140, easing = settingsNavEase)))
+                    }.using(SizeTransform(clip = false))
                 },
-                label = "settingsTab"
-            ) { tab ->
+                label = "settingsSection"
+            ) { section ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2299,7 +2377,21 @@ fun DeepUpgradeSettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                if (tab == 0) {
+                if (section == null) {
+                    SettingsSectionMenu(
+                        appLanguage = appLanguageDraft,
+                        uiScale = uiScaleDraft,
+                        serverStatus = serverChatStatus,
+                        loadingServerStatus = loadingServerStatus,
+                        limitsEnabled = limitsEnabledDraft,
+                        tokenStats = tokenStats,
+                        autoMemoryCount = autoMemoryFacts.size,
+                        hasUserMemory = memoryDraft.isNotBlank(),
+                        photoMode = photoModeDraft,
+                        fileMode = fileModeDraft,
+                        onSelect = { selectedSection = it }
+                    )
+                } else if (section == SettingsSection.GENERAL) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = tr("Язык приложения", "App language"),
@@ -2603,52 +2695,6 @@ fun DeepUpgradeSettingsScreen(
 
                         HorizontalDivider(color = du.borderSubtle)
 
-                        SettingsSwitchRow(
-                            title = tr("Лимиты токенов", "Token limits"),
-                            subtitle = tr(
-                                "Останавливает новые запросы при превышении лимита за 5 часов, день или месяц. По умолчанию выключено.",
-                                "Blocks new requests when the 5-hour, daily, or monthly limit is reached. Off by default."
-                            ),
-                            checked = limitsEnabledDraft,
-                            onCheckedChange = { limitsEnabledDraft = it }
-                        )
-
-                        if (limitsEnabledDraft) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                SettingsLimitField(
-                                    label = tr("5 часов", "5 hours"),
-                                    value = limit5hDraft,
-                                    onValueChange = { limit5hDraft = it },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                SettingsLimitField(
-                                    label = tr("День", "Daily"),
-                                    value = limitDailyDraft,
-                                    onValueChange = { limitDailyDraft = it },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                SettingsLimitField(
-                                    label = tr("Месяц", "Monthly"),
-                                    value = limitMonthlyDraft,
-                                    onValueChange = { limitMonthlyDraft = it },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Text(
-                                text = tr(
-                                    "Значения в тысячах токенов. Учитываются все запросы: обычные, агент и голос.",
-                                    "Values are in thousands of tokens. Counts all requests: plain, agent, and voice."
-                                ),
-                                color = du.textDim,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-
-                        HorizontalDivider(color = du.borderSubtle)
-
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
                                 text = tr("Задержка между результатами инструментов", "Tool result send delay"),
@@ -2678,7 +2724,7 @@ fun DeepUpgradeSettingsScreen(
                             }
                         }
                     }
-                } else if (tab == 1) {
+                } else if (section == SettingsSection.MEMORY) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2852,7 +2898,7 @@ fun DeepUpgradeSettingsScreen(
                             }
                         }
                     }
-                } else if (tab == 2) {
+                } else if (section == SettingsSection.PICKERS) {
                     PickerKindSection(
                         title = tr("Выбиральщик фото", "Photo picker"),
                         kind = PickerTargetKind.PHOTO,
@@ -2878,7 +2924,7 @@ fun DeepUpgradeSettingsScreen(
                         },
                         onAddClick = { addPickerForKind = PickerTargetKind.FILE }
                     )
-                } else {
+                } else if (section == SettingsSection.USAGE) {
                     TokenStatsTab(
                         stats = tokenStats,
                         limitsEnabled = limitsEnabledDraft,
@@ -2886,6 +2932,62 @@ fun DeepUpgradeSettingsScreen(
                         limitDailyTokens = parseLimitDraft(limitDailyDraft, initialTokenLimitDaily),
                         limitMonthlyTokens = parseLimitDraft(limitMonthlyDraft, initialTokenLimitMonthly),
                         onClearStats = onClearTokenStats
+                    )
+                } else if (section == SettingsSection.LIMITS) {
+                    ServerLimitsSectionContent(
+                        serverStatus = serverChatStatus,
+                        loadingServerStatus = loadingServerStatus,
+                        serverStatusError = serverStatusError,
+                        onRefreshServerStatus = onRefreshServerStatus,
+                        tokenStats = tokenStats,
+                        limitsEnabled = limitsEnabledDraft,
+                        limit5hTokens = parseLimitDraft(limit5hDraft, initialTokenLimit5h),
+                        limitDailyTokens = parseLimitDraft(limitDailyDraft, initialTokenLimitDaily),
+                        limitMonthlyTokens = parseLimitDraft(limitMonthlyDraft, initialTokenLimitMonthly),
+                        localLimitControls = {
+                            SettingsSwitchRow(
+                                title = tr("Локальные лимиты токенов", "Local token limits"),
+                                subtitle = tr(
+                                    "Останавливает новые запросы при превышении порога за 5 часов, день или месяц.",
+                                    "Blocks new requests when the 5-hour, daily, or monthly budget is reached."
+                                ),
+                                checked = limitsEnabledDraft,
+                                onCheckedChange = { limitsEnabledDraft = it }
+                            )
+                            if (limitsEnabledDraft) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SettingsLimitField(
+                                        label = tr("5 часов", "5 hours"),
+                                        value = limit5hDraft,
+                                        onValueChange = { limit5hDraft = it },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    SettingsLimitField(
+                                        label = tr("День", "Daily"),
+                                        value = limitDailyDraft,
+                                        onValueChange = { limitDailyDraft = it },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    SettingsLimitField(
+                                        label = tr("Месяц", "Monthly"),
+                                        value = limitMonthlyDraft,
+                                        onValueChange = { limitMonthlyDraft = it },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Text(
+                                    text = tr(
+                                        "Значения в тысячах токенов. Учитываются все запросы: обычные, агент и голос.",
+                                        "Values are in thousands of tokens. Counts all requests: plain, agent, and voice."
+                                    ),
+                                    color = du.textDim,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
                     )
                 }
             }
@@ -3899,45 +4001,6 @@ private fun formatCompactShort(tokens: Long): String = when {
     else -> {
         val m = (tokens / 100_000f).roundToInt() / 10f
         if (m % 1f == 0f) "${m.toInt()}M" else "${m}M"
-    }
-}
-
-@Composable
-private fun SettingsTabPill(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val du = MaterialTheme.deepUpgrade
-    val easeOut = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) du.bgSurfaceSub else du.bgCode,
-        animationSpec = tween(180, easing = easeOut),
-        label = "tabPillBg"
-    )
-    val textColor by animateColorAsState(
-        targetValue = if (selected) du.textPrimary else du.textMuted,
-        animationSpec = tween(180, easing = easeOut),
-        label = "tabPillFg"
-    )
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
-            .background(bgColor)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = textColor,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 

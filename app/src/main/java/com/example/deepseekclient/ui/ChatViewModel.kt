@@ -22,20 +22,27 @@ import com.example.deepseekclient.AppContainer
 import com.example.deepseekclient.data.AgentToolEvent
 import com.example.deepseekclient.data.AsrStreamSession
 import com.example.deepseekclient.data.ChatBlockType
+import com.example.deepseekclient.data.ChatLimitError
 import com.example.deepseekclient.data.ChatMessageSearchMatch
 import com.example.deepseekclient.data.ChatSession
 import com.example.deepseekclient.data.ChatStreamBlock
 import com.example.deepseekclient.data.DeepSeekAccountState
+import com.example.deepseekclient.data.DeepSeekBizException
 import com.example.deepseekclient.data.DeepSeekChatEvent
 import com.example.deepseekclient.data.DeepSeekChatSnapshot
 import com.example.deepseekclient.data.DeepSeekToolParser
 import com.example.deepseekclient.data.DeepSeekVoiceProtocol
+import com.example.deepseekclient.data.HttpStatusException
 import com.example.deepseekclient.data.IndexedMessageSnippet
 import com.example.deepseekclient.data.LiveMicrophoneCapture
 import com.example.deepseekclient.data.LiveVadDetector
 import com.example.deepseekclient.data.MemoryFact
 import com.example.deepseekclient.data.MemoryWorkspaceSnapshot
+import com.example.deepseekclient.data.QuoteSupport
 import com.example.deepseekclient.data.ReasoningLevels
+import com.example.deepseekclient.data.ServerChatStatus
+import com.example.deepseekclient.data.ServerLimitErrorKind
+import com.example.deepseekclient.data.ServerLimitErrorParser
 import com.example.deepseekclient.data.StreamingPcmAudioPlayer
 import com.example.deepseekclient.data.TokenEconomy
 import com.example.deepseekclient.data.TokenStatsSnapshot
@@ -153,6 +160,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     var session by mutableStateOf<ChatSession?>(null)
         private set
     var prompt by mutableStateOf("")
+    var quotedText by mutableStateOf<String?>(null)
+        private set
+    var temporaryChatMode by mutableStateOf(false)
+        private set
+    private var temporarySessionId: String? = null
+    var pendingWidgetLiveVoice by mutableStateOf(false)
+        private set
     var thinkingEnabled by mutableStateOf(false)
     var searchEnabled by mutableStateOf(false)
     var agentEnabled by mutableStateOf(false)
@@ -202,6 +216,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     var interruptedAssistantIndex by mutableStateOf<Int?>(null)
         private set
     var errorText by mutableStateOf<String?>(null)
+        private set
+    var limitError by mutableStateOf<ChatLimitError?>(null)
+        private set
+    var serverChatStatus by mutableStateOf<ServerChatStatus?>(null)
+        private set
+    var loadingServerStatus by mutableStateOf(false)
+        private set
+    var serverStatusError by mutableStateOf<String?>(null)
         private set
     var streamStageOverride by mutableStateOf("")
         private set
@@ -454,6 +476,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun setConnectorEnabled(id: String, enabled: Boolean) {
+        if (enabled && id == com.example.deepseekclient.shizuku.ShizukuPhoneBridge.CONNECTOR_ID) {
+            connectorRuntime.requestShizukuPermissionIfPossible()?.let { warning ->
+                errorText = warning
+            }
+        }
         viewModelScope.launch {
             val (loaded, enabledIds, toolNames, connectedIds) = withContext(Dispatchers.IO) {
                 if (connectorRepo.cachedAll().isEmpty()) connectorRepo.loadAll()
@@ -670,6 +697,54 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun refreshTokenStats() {
         tokenStats = tokenStatsStore.snapshot()
+    }
+
+    fun refreshServerStatus(force: Boolean = true) {
+        if (account?.authenticated != true) return
+        if (loadingServerStatus) return
+        val existing = serverChatStatus
+        if (!force && existing != null && System.currentTimeMillis() - existing.fetchedAtMs < 30_000L) {
+            return
+        }
+        viewModelScope.launch {
+            loadingServerStatus = true
+            serverStatusError = null
+            try {
+                val fresh = chatRepo.fetchChatStatus()
+                serverChatStatus = fresh
+                val activeLimit = limitError
+                if (activeLimit != null && activeLimit.kind != ServerLimitErrorKind.LOCAL_TOKEN_BUDGET) {
+                    val resetAt = fresh.nearestResetAtSec() ?: activeLimit.resetAtSec
+                    val modelType = fresh.exhaustedQuotas.firstOrNull()?.modelType ?: activeLimit.modelType
+                    val serverMsg = fresh.exhaustedQuotas.firstOrNull()?.message
+                        ?: fresh.mute?.message
+                        ?: activeLimit.serverMessage
+                    limitError = activeLimit.copy(
+                        resetAtSec = resetAt,
+                        modelType = modelType,
+                        serverMessage = serverMsg
+                    )
+                }
+            } catch (e: Exception) {
+                serverStatusError = e.message ?: AppI18n.s(
+                    "Не удалось получить статус лимитов с сервера",
+                    "Failed to fetch server limits"
+                )
+            } finally {
+                loadingServerStatus = false
+            }
+        }
+    }
+
+    private fun handleChatException(e: Exception, fallbackMessage: String) {
+        val parsed = ServerLimitErrorParser.parseException(e, serverChatStatus)
+        if (parsed != null) {
+            limitError = parsed
+            errorText = null
+            refreshServerStatus(force = true)
+        } else {
+            errorText = e.message ?: fallbackMessage
+        }
     }
 
     fun clearTokenStats() {
@@ -927,7 +1002,67 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         warmupChatPipeline()
     }
 
+    fun quoteMessageText(raw: String) {
+        val clean = raw.replace("\r\n", "\n").trim().take(QuoteSupport.MAX_QUOTE_CHARS)
+        quotedText = clean.ifEmpty { null }
+    }
+
+    fun clearQuotedText() {
+        quotedText = null
+    }
+
+    fun toggleTemporaryChat() {
+        if (streaming) return
+        if (temporaryChatMode) {
+            startNewChat(temporary = false)
+        } else {
+            if (messages.isNotEmpty() || session != null) {
+                startNewChat(temporary = true)
+            } else {
+                temporaryChatMode = true
+            }
+        }
+    }
+
+    fun handleWidgetAction(action: String?) {
+        when (action) {
+            "new_chat" -> {
+                if (streaming) stopCurrentStream()
+                startNewChat(temporary = false)
+            }
+            "temp_chat" -> {
+                if (streaming) stopCurrentStream()
+                startNewChat(temporary = true)
+            }
+            "live_voice" -> {
+                pendingWidgetLiveVoice = true
+            }
+        }
+    }
+
+    fun consumePendingWidgetLiveVoice() {
+        pendingWidgetLiveVoice = false
+    }
+
+    private fun cleanupTemporarySession(useBackgroundScope: Boolean = false) {
+        val tempId = temporarySessionId ?: if (temporaryChatMode) session?.id else null
+        temporarySessionId = null
+        if (tempId.isNullOrBlank()) return
+        sessionList.removeAll { it.id == tempId }
+        val scope = if (useBackgroundScope) {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+        } else {
+            viewModelScope
+        }
+        scope.launch {
+            runCatching { chatRepo.deleteSession(tempId) }
+        }
+    }
+
     fun logout() {
+        cleanupTemporarySession()
+        temporaryChatMode = false
+        quotedText = null
         stopLiveMode()
         activeJob?.cancel()
         stopUsageTicker()
@@ -970,6 +1105,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun dismissError() {
         errorText = null
+        limitError = null
     }
 
     fun triggerRipple() {
@@ -1043,13 +1179,17 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun startNewChat() {
+    fun startNewChat(temporary: Boolean = false) {
+        cleanupTemporarySession()
+        temporaryChatMode = temporary
         activeJob?.cancel()
         stopMessageSpeech()
         stopUsageTicker()
         session = null
         messages.clear()
+        quotedText = null
         errorText = null
+        limitError = null
         agentAutoApprove = autoApproveCommands
         agentDirectiveSent = false
         connectorsDirectiveSent = false
@@ -1116,7 +1256,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private fun indexUiMessages(sessionId: String?, list: List<ChatMessage>) {
-        if (sessionId.isNullOrBlank() || list.isEmpty()) return
+        if (temporaryChatMode || sessionId.isNullOrBlank() || sessionId == temporarySessionId || list.isEmpty()) return
         val snippets = list.mapNotNull { msg ->
             val clean = msg.text.trim()
             if (clean.isEmpty()) null else IndexedMessageSnippet(fromUser = msg.fromUser, text = clean)
@@ -1130,6 +1270,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun loadSessionHistory(sessionId: String, focusQuery: String = "") {
         val id = sessionId.trim()
         if (id.isBlank()) return
+        cleanupTemporarySession()
+        temporaryChatMode = false
+        quotedText = null
         activeJob?.cancel()
         stopMessageSpeech()
         stopUsageTicker()
@@ -1189,23 +1332,37 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (typedText.isBlank() && readyIds.isEmpty()) return
         tokenLimitProblem()?.let { problem ->
             refreshTokenStats()
-            errorText = problem
+            limitError = problem
+            errorText = null
             return
         }
+        limitError = null
 
         val previews = readyAttachments.map {
             MessageAttachmentPreview(isImage = it.isImage, preview = it.preview)
         }
-        val effectivePrompt = typedText.ifBlank { "Изучи прикреплённые файлы и помоги с ними." }
+        val activeQuote = quotedText?.takeIf { it.isNotBlank() }
+        val basePrompt = typedText.ifBlank { "Изучи прикреплённые файлы и помоги с ними." }
+        val effectivePrompt = if (activeQuote != null) {
+            QuoteSupport.formatQuotedPrompt(activeQuote, basePrompt)
+        } else {
+            basePrompt
+        }
+        val displayUserText = if (activeQuote != null) {
+            QuoteSupport.formatQuotedPrompt(activeQuote, typedText)
+        } else {
+            typedText
+        }
 
         prompt = ""
+        quotedText = null
         attachments.clear()
         asciiRippleTrigger++
 
         val userIdx = messages.size
         messages.add(
             ChatMessage(
-                text = typedText,
+                text = displayUserText,
                 fromUser = true,
                 parentId = session?.currentMessageId,
                 attachmentPreviews = previews
@@ -1213,15 +1370,16 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         )
 
         val hasActiveConnectors = enabledConnectorIds.isNotEmpty() && connectorToolNames.isNotEmpty()
-        val hasWorkspace = activeWorkspace() != null
-        if (!agentEnabled && !hasActiveConnectors && !autoMemoryEnabled && !hasWorkspace) {
+        val effectiveAutoMemory = autoMemoryEnabled && !temporaryChatMode
+        val hasWorkspace = activeWorkspace() != null && !temporaryChatMode
+        if (!agentEnabled && !hasActiveConnectors && !effectiveAutoMemory && !hasWorkspace) {
             val assistantIdx = messages.size
             messages.add(ChatMessage(text = "", fromUser = false))
             val outgoingPrompt = buildStandardOutgoingPrompt(effectivePrompt)
             launchStream(userIdx, assistantIdx) { onEvent ->
                 val currentSession = ensureActiveSession()
-                chatRepo.sendReduced(
-                    session = currentSession,
+                sendReducedWithRecovery(
+                    initialSession = currentSession,
                     prompt = outgoingPrompt,
                     refFileIds = readyIds,
                     thinkingEnabled = thinkingEnabled,
@@ -1265,7 +1423,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         contextHeaderSent = true
         val parts = mutableListOf<String>()
         if (reasoningBlock.isNotEmpty()) parts += reasoningBlock
-        val mem = TokenEconomy.clampPromptText(userMemory, TokenEconomy.MAX_USER_MEMORY_CHARS)
+        val mem = if (temporaryChatMode) {
+            ""
+        } else {
+            TokenEconomy.clampPromptText(userMemory, TokenEconomy.MAX_USER_MEMORY_CHARS)
+        }
         if (mem.isNotEmpty()) {
             parts += "[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ]\n$mem"
         }
@@ -1295,8 +1457,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
         activeJob = viewModelScope.launch {
             try {
-                val activeWs = activeWorkspace()
-                val activeFacts = activeAutoMemoryFacts()
+                val activeWs = if (temporaryChatMode) null else activeWorkspace()
+                val activeFacts = if (temporaryChatMode) emptyList() else activeAutoMemoryFacts()
+                val effectiveUserMemory = if (temporaryChatMode) "" else userMemory
+                val effectiveAutoMemory = autoMemoryEnabled && !temporaryChatMode
                 if (withShellAgent) {
                     alpineRuntime.ensureReady().getOrThrow()
                     if (activeWs != null) {
@@ -1331,12 +1495,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             toolExecutor.buildDirective(
                                 hasStoragePermission = hasAllFilesPermission(),
                                 defaultTimeoutSec = commandTimeoutSec,
-                                userMemory = userMemory,
+                                userMemory = effectiveUserMemory,
                                 responseLanguage = responseLanguage,
                                 connectorsBlock = connectorsBlock,
                                 workspace = activeWs,
                                 autoMemoryFacts = activeFacts,
-                                autoMemoryEnabled = autoMemoryEnabled,
+                                autoMemoryEnabled = effectiveAutoMemory,
                                 conciseAnswers = conciseAnswers
                             )
                         )
@@ -1346,13 +1510,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         contextHeaderSent = true
                     } else if (!withShellAgent && !connectorsDirectiveSent) {
                         val header = toolExecutor.buildConnectorsOnlyDirective(
-                            userMemory = userMemory,
+                            userMemory = effectiveUserMemory,
                             responseLanguage = responseLanguage,
                             connectorsBlock = connectorsBlock,
                             includeContextHeader = !contextHeaderSent,
                             workspace = activeWs,
                             autoMemoryFacts = activeFacts,
-                            autoMemoryEnabled = autoMemoryEnabled,
+                            autoMemoryEnabled = effectiveAutoMemory,
                             conciseAnswers = conciseAnswers
                         )
                         if (header.isNotBlank()) {
@@ -1373,7 +1537,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 } else {
                     connectorToolNames
                 }
-                val allowedTools = if (autoMemoryEnabled) {
+                val allowedTools = if (effectiveAutoMemory) {
                     baseTools + DeepSeekToolParser.MEMORY_TOOLS
                 } else {
                     baseTools
@@ -1387,13 +1551,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 val sentOutputs = HashSet<String>()
                 var sawExternalConnectorOutput = false
                 var currentAssistantIdx = -1
+                var hallucinationRetries = 0
                 val toolDelayMs = toolResultDelayMs
 
                 for (step in 0 until MAX_AGENT_STEPS) {
                     if (step > 0) {
                         val problem = tokenLimitProblem()
                         if (problem != null) {
-                            errorText = problem
+                            limitError = problem
+                            errorText = null
                             break
                         }
                         if (toolDelayMs > 0) delay(toolDelayMs.toLong())
@@ -1419,17 +1585,18 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     var rawResponse = ""
                     var stepResponseChars = 0
                     var stepThinkingChars = 0
-                    chatRepo.sendReduced(
-                        session = session ?: currentSession,
-                        prompt = outgoing,
-                        refFileIds = if (step == 0) refFileIds else emptyList(),
-                        thinkingEnabled = thinkingEnabled,
-                        searchEnabled = searchEnabled
-                    ) { event, snapshot ->
+                    var stepStatus: String? = null
+                    var stepResponseId: Int? = null
+
+                    val stepEventHandler: (DeepSeekChatEvent, DeepSeekChatSnapshot) -> Unit = { event, snapshot ->
+                        if (event is DeepSeekChatEvent.Ready) {
+                            stepResponseId = event.responseMessageId ?: stepResponseId
+                        }
                         if (event is DeepSeekChatEvent.Delta || event is DeepSeekChatEvent.Finished) {
                             rawResponse = snapshot.responseText
                             stepResponseChars = snapshot.responseText.length
                             stepThinkingChars = snapshot.thinkingText.length
+                            stepStatus = snapshot.responseStatus
                         }
                         applyEvent(
                             event = event,
@@ -1443,6 +1610,68 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             prefixSearch = prefixSearch
                         )
                     }
+
+                    try {
+                        sendReducedWithRecovery(
+                            initialSession = session ?: currentSession,
+                            prompt = outgoing,
+                            refFileIds = if (step == 0) refFileIds else emptyList(),
+                            thinkingEnabled = thinkingEnabled,
+                            searchEnabled = searchEnabled,
+                            onEvent = stepEventHandler
+                        )
+                    } catch (io: java.io.IOException) {
+                        val isClientError = io is DeepSeekBizException ||
+                            (io is HttpStatusException && io.statusCode in 400..499)
+                        val resumeId = stepResponseId
+                        val activeSessId = (session ?: currentSession).id
+                        if (!isClientError && resumeId != null) {
+                            streamStageOverride = AppI18n.s("Восстановление стрима…", "Resuming stream…")
+                            delay(500)
+                            chatRepo.resumeStreamReduced(
+                                chatSessionId = activeSessId,
+                                messageId = resumeId,
+                                onEvent = stepEventHandler
+                            )
+                        } else {
+                            throw io
+                        }
+                    }
+
+                    var autoContinues = 0
+                    while (
+                        stepStatus.equals("INCOMPLETE", ignoreCase = true) &&
+                        stepResponseId != null &&
+                        autoContinues < 2 &&
+                        DeepSeekToolParser.extractToolCalls(rawResponse, allowedTools).isEmpty()
+                    ) {
+                        autoContinues++
+                        val contId = stepResponseId ?: break
+                        val activeSessId = (session ?: currentSession).id
+                        val contBaseRaw = rawResponse
+                        val contBaseVisible = messages.getOrNull(assistantIdx)?.text.orEmpty()
+                        streamStageOverride = AppI18n.s("Продолжение ответа…", "Continuing response…")
+                        chatRepo.continueMessageReduced(
+                            chatSessionId = activeSessId,
+                            messageId = contId
+                        ) { event, snapshot ->
+                            if (event is DeepSeekChatEvent.Delta || event is DeepSeekChatEvent.Finished) {
+                                rawResponse = contBaseRaw + snapshot.responseText
+                                stepResponseChars = rawResponse.length
+                                stepThinkingChars += snapshot.thinkingText.length
+                                stepStatus = snapshot.responseStatus
+                            }
+                            applyEvent(
+                                event = event,
+                                snapshot = snapshot,
+                                userIndex = null,
+                                assistantIndex = assistantIdx,
+                                baseText = contBaseVisible,
+                                stripAgentMarkup = true
+                            )
+                        }
+                    }
+
                     freezeTurnElapsed()
                     updateUsageMetrics()
                     recordRequestUsage(
@@ -1456,7 +1685,20 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         rawResponse,
                         allowedTools
                     ).distinctBy { it.tool + "\u0000" + it.args.toString() }
-                    if (parsedCalls.isEmpty()) break
+                    if (parsedCalls.isEmpty()) {
+                        if (rawResponse.trimStart().startsWith("[TOOL OUTPUT]") && hallucinationRetries < 1) {
+                            hallucinationRetries++
+                            currentAssistantIdx = assistantIdx
+                            messages[assistantIdx] = messages[assistantIdx].copy(
+                                text = prefixText,
+                                blocks = prefixBlocks
+                            )
+                            outgoing = "[СИСТЕМА] Ты написал [TOOL OUTPUT] сам вместо вызова инструмента. " +
+                                "Вызови реальный инструмент через блок ```json:tool и остановись."
+                            continue
+                        }
+                        break
+                    }
 
                     val outputs = mutableListOf<String>()
                     val eventsList = messages[assistantIdx].toolEvents.toMutableList()
@@ -1590,7 +1832,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     interruptedAssistantIndex = idx
                 }
             } catch (e: Exception) {
-                errorText = e.message ?: "Ошибка выполнения агента"
+                handleChatException(e, AppI18n.s("Ошибка выполнения агента", "Agent execution failed"))
                 val idx = activeAssistantIndex
                 if (idx != null && messages.getOrNull(idx)?.messageId != null) {
                     interruptedAssistantIndex = idx
@@ -1774,6 +2016,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     private suspend fun ensureActiveSession(): ChatSession {
         session?.let { existing ->
+            if (temporaryChatMode) {
+                temporarySessionId = existing.id
+                return existing
+            }
             val wsId = activeWorkspaceId
             if (wsId != null && memorySnapshot.sessionWorkspaceMap[existing.id] == null) {
                 syncMemorySnapshot(memoryStore.assignSessionToWorkspace(existing.id, wsId))
@@ -1787,6 +2033,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             prefetchedSession = null
             prefetchedSessionAtMs = 0L
             session = cached
+            if (temporaryChatMode) {
+                temporarySessionId = cached.id
+                return cached
+            }
             if (sessionList.none { it.id == cached.id }) {
                 sessionList.add(0, cached)
             }
@@ -1804,6 +2054,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 prefetchedSession = null
                 prefetchedSessionAtMs = 0L
                 session = awaited
+                if (temporaryChatMode) {
+                    temporarySessionId = awaited.id
+                    return awaited
+                }
                 if (sessionList.none { it.id == awaited.id }) {
                     sessionList.add(0, awaited)
                 }
@@ -1815,17 +2069,72 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
         return chatRepo.createSession().also { created ->
             session = created
-            if (sessionList.none { it.id == created.id }) {
-                sessionList.add(0, created)
-            }
-            activeWorkspaceId?.let { wsId ->
-                syncMemorySnapshot(memoryStore.assignSessionToWorkspace(created.id, wsId))
+            if (temporaryChatMode) {
+                temporarySessionId = created.id
+            } else {
+                if (sessionList.none { it.id == created.id }) {
+                    sessionList.add(0, created)
+                }
+                activeWorkspaceId?.let { wsId ->
+                    syncMemorySnapshot(memoryStore.assignSessionToWorkspace(created.id, wsId))
+                }
             }
         }
     }
 
     private fun shouldStripToolMarkup(): Boolean =
         agentEnabled || (enabledConnectorIds.isNotEmpty() && connectorToolNames.isNotEmpty()) || autoMemoryEnabled
+
+    private suspend fun resyncSessionMessageId(target: ChatSession): ChatSession {
+        val loaded = runCatching { chatRepo.fetchHistory(target.id) }.getOrNull() ?: return target
+        val resolvedId = loaded.session.currentMessageId
+            ?: loaded.messages.lastOrNull()?.messageId
+            ?: target.currentMessageId
+        val synced = loaded.session.copy(currentMessageId = resolvedId)
+        session = synced
+        return synced
+    }
+
+    private suspend fun sendReducedWithRecovery(
+        initialSession: ChatSession,
+        prompt: String,
+        refFileIds: List<String> = emptyList(),
+        thinkingEnabled: Boolean = false,
+        searchEnabled: Boolean = false,
+        onEvent: (DeepSeekChatEvent, DeepSeekChatSnapshot) -> Unit
+    ) {
+        try {
+            chatRepo.sendReduced(
+                session = initialSession,
+                prompt = prompt,
+                refFileIds = refFileIds,
+                thinkingEnabled = thinkingEnabled,
+                searchEnabled = searchEnabled,
+                onEvent = onEvent
+            )
+        } catch (e: DeepSeekBizException) {
+            val code = e.bizCode
+            if (code == 26 || code == 11 || code == 24 || code == 25) {
+                if (code != 26) {
+                    initialSession.currentMessageId?.let { wipId ->
+                        runCatching { chatRepo.stopStream(initialSession.id, wipId) }
+                    }
+                    delay(450)
+                }
+                val synced = resyncSessionMessageId(initialSession)
+                chatRepo.sendReduced(
+                    session = synced,
+                    prompt = prompt,
+                    refFileIds = refFileIds,
+                    thinkingEnabled = thinkingEnabled,
+                    searchEnabled = searchEnabled,
+                    onEvent = onEvent
+                )
+            } else {
+                throw e
+            }
+        }
+    }
 
     private fun launchStream(
         userIndex: Int?,
@@ -1837,6 +2146,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         activeJob?.cancel()
         streaming = true
         errorText = null
+        limitError = null
         streamStageOverride = ""
         prepareTurnTokenTracking(
             assistantIndex = assistantIndex,
@@ -1859,7 +2169,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     interruptedAssistantIndex = assistantIndex
                 }
             } catch (e: Exception) {
-                errorText = e.message ?: AppI18n.s("Ошибка при получении ответа", "Failed to get response")
+                handleChatException(e, AppI18n.s("Ошибка при получении ответа", "Failed to get response"))
                 if (messages.getOrNull(assistantIndex)?.messageId != null) {
                     interruptedAssistantIndex = assistantIndex
                 }
@@ -1974,7 +2284,18 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 }
             }
             is DeepSeekChatEvent.Toast -> {
-                errorText = event.content
+                val parsedLimit = ServerLimitErrorParser.parseToast(
+                    content = event.content,
+                    finishReason = event.finishReason,
+                    status = serverChatStatus
+                )
+                if (parsedLimit != null) {
+                    limitError = parsedLimit
+                    errorText = null
+                    refreshServerStatus(force = true)
+                } else {
+                    errorText = event.content
+                }
             }
             is DeepSeekChatEvent.Finished -> {
                 freezeTurnElapsed()
@@ -2084,7 +2405,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         usageTickerJob = viewModelScope.launch {
             while (true) {
                 updateUsageMetrics()
-                delay(150)
+                delay(400)
             }
         }
     }
@@ -2236,21 +2557,30 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         tokenStats = tokenStatsStore.snapshot()
     }
 
-    private fun tokenLimitProblem(): String? {
+    private fun tokenLimitProblem(): ChatLimitError? {
         if (!tokenLimitsEnabled) return null
         val snap = tokenStatsStore.snapshot()
         return when {
-            snap.last5hTokens >= tokenLimit5h -> AppI18n.s(
-                "Достигнут лимит токенов за 5 часов: ${snap.last5hTokens} / $tokenLimit5h. Увеличьте лимит в настройках или подождите.",
-                "5-hour token limit reached: ${snap.last5hTokens} / $tokenLimit5h. Raise the limit in Settings or wait."
+            snap.last5hTokens >= tokenLimit5h -> ChatLimitError(
+                kind = ServerLimitErrorKind.LOCAL_TOKEN_BUDGET,
+                titleRu = "Локальный лимит за 5 часов",
+                titleEn = "Local 5-hour token limit",
+                detailRu = "Использовано ${snap.last5hTokens} из $tokenLimit5h токенов за последние 5 часов. Увеличьте лимит в настройках или подождите.",
+                detailEn = "Used ${snap.last5hTokens} of $tokenLimit5h tokens in the last 5 hours. Raise the limit in Settings or wait."
             )
-            snap.todayTokens >= tokenLimitDaily -> AppI18n.s(
-                "Достигнут дневной лимит токенов: ${snap.todayTokens} / $tokenLimitDaily. Увеличьте лимит в настройках.",
-                "Daily token limit reached: ${snap.todayTokens} / $tokenLimitDaily. Raise the limit in Settings."
+            snap.todayTokens >= tokenLimitDaily -> ChatLimitError(
+                kind = ServerLimitErrorKind.LOCAL_TOKEN_BUDGET,
+                titleRu = "Дневной локальный лимит",
+                titleEn = "Local daily token limit",
+                detailRu = "Использовано ${snap.todayTokens} из $tokenLimitDaily токенов за сегодня. Измените лимит в разделе «Лимиты».",
+                detailEn = "Used ${snap.todayTokens} of $tokenLimitDaily tokens today. Adjust the limit in Settings -> Limits."
             )
-            snap.monthTokens >= tokenLimitMonthly -> AppI18n.s(
-                "Достигнут месячный лимит токенов: ${snap.monthTokens} / $tokenLimitMonthly. Увеличьте лимит в настройках.",
-                "Monthly token limit reached: ${snap.monthTokens} / $tokenLimitMonthly. Raise the limit in Settings."
+            snap.monthTokens >= tokenLimitMonthly -> ChatLimitError(
+                kind = ServerLimitErrorKind.LOCAL_TOKEN_BUDGET,
+                titleRu = "Месячный локальный лимит",
+                titleEn = "Local monthly token limit",
+                detailRu = "Использовано ${snap.monthTokens} из $tokenLimitMonthly токенов за месяц. Измените лимит в разделе «Лимиты».",
+                detailEn = "Used ${snap.monthTokens} of $tokenLimitMonthly tokens this month. Adjust the limit in Settings -> Limits."
             )
             else -> null
         }
@@ -2477,7 +2807,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         asrMs: Long
     ) = coroutineScope {
         tokenLimitProblem()?.let { problem ->
-            liveState = liveState.copy(errorText = problem)
+            limitError = problem
+            liveState = liveState.copy(errorText = AppI18n.s(problem.detailRu, problem.detailEn))
             return@coroutineScope
         }
         val sessStart = android.os.SystemClock.elapsedRealtime()
@@ -2723,6 +3054,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     override fun onCleared() {
         super.onCleared()
+        cleanupTemporarySession(useBackgroundScope = true)
         stopMessageSpeech()
         stopLiveMode()
     }

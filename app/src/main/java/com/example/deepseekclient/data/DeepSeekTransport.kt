@@ -141,6 +141,16 @@ class SseStreamClient(private val transport: DeepSeekTransport) {
                             "${request.url.encodedPath} http=${response.code} contentType=$contentType"
                         )
                         if (!contentType.substringBefore(';').trim().equals("text/event-stream", ignoreCase = true)) {
+                            val rawBody = runCatching { body.string().trim().take(1024) }.getOrNull().orEmpty()
+                            val extracted = ServerLimitErrorParser.extractBizError(rawBody)
+                            if (extracted != null) {
+                                throw DeepSeekBizException(
+                                    bizCode = extracted.bizCode,
+                                    bizMessage = extracted.message,
+                                    path = request.url.encodedPath,
+                                    rawBody = rawBody
+                                )
+                            }
                             throw IOException("Expected text/event-stream, received ${contentType.ifBlank { "no Content-Type" }}")
                         }
                         val heartbeatSeconds = response.header("x-ds-sse-heartbeat-timeout-secs")

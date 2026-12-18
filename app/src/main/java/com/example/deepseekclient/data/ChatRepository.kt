@@ -137,6 +137,14 @@ class ChatRepository(
 
     suspend fun currentUser(): Response = transport.execute(protocol.buildCurrentUserRequest())
 
+    suspend fun fetchChatStatus(): ServerChatStatus {
+        transport.execute(protocol.buildChatStatusRequest()).use { response ->
+            if (!response.isSuccessful) throw response.toHttpStatusException()
+            val body = response.body?.string().orEmpty()
+            return ServerQuotaParser.parseChatStatus(body)
+        }
+    }
+
     suspend fun stopStream(chatSessionId: String, messageId: Int): Boolean =
         transport.execute(protocol.buildStopStreamRequest(chatSessionId, messageId)).use { it.isSuccessful }
 

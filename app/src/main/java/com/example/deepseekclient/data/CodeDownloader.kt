@@ -105,6 +105,7 @@ object CodeDownloader {
         else -> "text/plain"
     }
 
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
     private fun saveToMediaStore(
         context: Context,
         code: String,

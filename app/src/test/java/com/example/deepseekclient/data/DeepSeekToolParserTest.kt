@@ -42,4 +42,18 @@ class DeepSeekToolParserTest {
         val partial = "Думаю\n<｜DSML｜"
         assertTrue(DeepSeekToolParser.stripMarkup(partial, isStreaming = true) == "Думаю")
     }
+
+    @Test
+    fun extractsInlineJsonToolFenceWithoutLeadingNewline() {
+        val raw = "Секунду.\n\n```json:tool {\"tool\":\"shizuku_adb.screen\",\"max_items\":30}\n```"
+        val calls = DeepSeekToolParser.extractToolCalls(
+            raw = raw,
+            allowedTools = setOf("shizuku_adb.screen")
+        )
+        assertEquals(1, calls.size)
+        assertEquals("shizuku_adb.screen", calls[0].tool)
+        assertEquals(30, calls[0].args.getInt("max_items"))
+        assertEquals("", DeepSeekToolParser.stripMarkup("```json", isStreaming = true))
+        assertEquals("Привет", DeepSeekToolParser.stripMarkup("Привет\n```json:", isStreaming = true))
+    }
 }

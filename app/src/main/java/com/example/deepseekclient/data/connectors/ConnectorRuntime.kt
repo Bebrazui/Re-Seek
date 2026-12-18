@@ -3,6 +3,7 @@ package com.example.deepseekclient.data.connectors
 import androidx.annotation.WorkerThread
 import com.example.deepseekclient.data.AgentToolResult
 import com.example.deepseekclient.data.TokenEconomy
+import com.example.deepseekclient.shizuku.ShizukuPhoneBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -26,8 +27,10 @@ class ConnectorRuntime(
     private val secrets: ConnectorSecretStore,
     private val client: OkHttpClient = defaultClient()
 ) {
-    @Suppress("unused")
     private val appContext = context.applicationContext
+    private val shizukuBridge by lazy { ShizukuPhoneBridge(appContext) }
+
+    fun requestShizukuPermissionIfPossible(): String? = shizukuBridge.requestPermissionIfPossible()
 
     fun owns(tool: String): Boolean = findTool(tool) != null
 
@@ -88,6 +91,12 @@ class ConnectorRuntime(
 
         val args = ConnectorTemplate.applyDefaults(tool, rawArgs)
         ConnectorTemplate.validate(tool, args)?.let { return@withContext failure(toolName, it) }
+
+        if (requestSpec.method.equals("LOCAL", ignoreCase = true) &&
+            manifest.id == ShizukuPhoneBridge.CONNECTOR_ID
+        ) {
+            return@withContext shizukuBridge.execute(toolName, args, defaultTimeoutSec)
+        }
 
         val token: String? = if (manifest.auth.requiresToken) {
             when (

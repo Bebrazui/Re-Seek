@@ -159,7 +159,7 @@ fun AsciiBackground(
                 RIPPLE_DURATION_MS + 1L
             }
             val rippleActive = rippleStartNanos > 0L && rippleElapsedMs < RIPPLE_DURATION_MS
-            val hasTouch = touchController.pressed && touchController.touchX >= 0f && touchController.touchY >= 0f
+            val hasTouch = isEmpty && touchController.pressed && touchController.touchX >= 0f && touchController.touchY >= 0f
             if (!rippleActive && !hasTouch) return@drawIntoCanvas
 
             val rippleT = if (rippleActive) rippleElapsedMs.toFloat() / RIPPLE_DURATION_MS else 1f

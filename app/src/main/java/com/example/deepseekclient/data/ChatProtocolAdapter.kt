@@ -212,6 +212,12 @@ class ChatProtocolAdapter(
         .withClientHeaders(headers())
         .build()
 
+    fun buildChatStatusRequest(): Request = Request.Builder()
+        .url("${baseUrl.trimEnd('/')}/api/v0/chat/status")
+        .get()
+        .withClientHeaders(headers())
+        .build()
+
     fun buildLogoutRequest(): Request = Request.Builder()
         .url("${baseUrl.trimEnd('/')}/api/v0/users/logout")
         .post(ByteArray(0).toRequestBody(null))
