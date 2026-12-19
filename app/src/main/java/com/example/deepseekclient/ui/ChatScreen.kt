@@ -124,10 +124,10 @@ fun ChatScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var settingsInitialSection by remember { mutableStateOf<SettingsSection?>(null) }
     var showConnectorsPage by remember { mutableStateOf(false) }
+    var showWorkspacesPage by remember { mutableStateOf(false) }
     var showManualIdDialog by remember { mutableStateOf(false) }
     var showDeleteAllDialog by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
-    var showTextAttachModal by remember { mutableStateOf(false) }
     var editingMessage by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var quotingMessageText by remember { mutableStateOf<String?>(null) }
     var inAppPickerKind by remember { mutableStateOf<PickerTargetKind?>(null) }
@@ -321,12 +321,12 @@ fun ChatScreen(
         !drawerState.isOpen &&
         !showSettingsDialog &&
         !showConnectorsPage &&
+        !showWorkspacesPage &&
         !viewModel.liveState.active &&
         !showMoreMenu &&
         !showManualIdDialog &&
         !showDeleteAllDialog &&
         !showAttachSheet &&
-        !showTextAttachModal &&
         editingMessage == null &&
         inAppPickerKind == null &&
         !showWorkspaceModal &&
@@ -345,6 +345,9 @@ fun ChatScreen(
     }
     BackHandler(enabled = showConnectorsPage) {
         showConnectorsPage = false
+    }
+    BackHandler(enabled = showWorkspacesPage) {
+        showWorkspacesPage = false
     }
     BackHandler(enabled = viewModel.liveState.active) {
         viewModel.stopLiveMode()
@@ -390,14 +393,9 @@ fun ChatScreen(
                 workspaces = viewModel.workspaces,
                 activeWorkspaceId = viewModel.activeWorkspaceId,
                 sessionWorkspaceMap = viewModel.sessionWorkspaceMap,
-                onSelectWorkspace = { id -> viewModel.selectWorkspace(id) },
-                onCreateWorkspace = {
-                    editingWorkspace = null
-                    showWorkspaceModal = true
-                },
-                onEditWorkspace = { ws ->
-                    editingWorkspace = ws
-                    showWorkspaceModal = true
+                onOpenWorkspaces = {
+                    scope.launch { drawerState.close() }
+                    showWorkspacesPage = true
                 },
                 searchMatches = viewModel.searchMatches,
                 indexingSearch = viewModel.indexingSearch,
@@ -435,32 +433,32 @@ fun ChatScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(du.bgSidebar)
+                .background(du.bgPage)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 IconButton(
                     onClick = { scope.launch { drawerState.open() } },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(42.dp)
                 ) {
                     Icon(
                         imageVector = AppIcons.Menu,
                         contentDescription = tr("Меню чатов", "Chat menu"),
                         tint = du.textPrimary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
                 Text(
                     text = viewModel.session?.title ?: tr("Новый чат", "New chat"),
                     color = du.textPrimary,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -470,7 +468,6 @@ fun ChatScreen(
                     Surface(
                         shape = RoundedCornerShape(ThemeTokens.RadiusPill),
                         color = du.bgSurface,
-                        border = BorderStroke(1.dp, du.borderSubtle),
                         modifier = Modifier
                             .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
                             .clickable {
@@ -479,15 +476,15 @@ fun ChatScreen(
                             }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 imageVector = AppIcons.Folder,
                                 contentDescription = tr("Пространство", "Workspace"),
                                 tint = du.textMuted,
-                                modifier = Modifier.size(12.dp)
+                                modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = ws.name,
@@ -505,10 +502,9 @@ fun ChatScreen(
 
                 Surface(
                     shape = RoundedCornerShape(ThemeTokens.RadiusMd),
-                    color = if (viewModel.temporaryChatMode) du.bgSurfaceSub else Color.Transparent,
-                    border = if (viewModel.temporaryChatMode) BorderStroke(1.dp, du.borderDefault) else null,
+                    color = if (viewModel.temporaryChatMode) du.bgSurface else Color.Transparent,
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(40.dp)
                         .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
                         .clickable(enabled = !viewModel.streaming) { viewModel.toggleTemporaryChat() }
                 ) {
@@ -517,7 +513,7 @@ fun ChatScreen(
                             imageVector = AppIcons.Incognito,
                             contentDescription = tr("Временный чат", "Temporary chat"),
                             tint = if (viewModel.temporaryChatMode) du.textPrimary else du.textMuted,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -525,13 +521,13 @@ fun ChatScreen(
                 Box {
                     IconButton(
                         onClick = { showMoreMenu = true },
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(42.dp)
                     ) {
                         Icon(
                             imageVector = AppIcons.MoreDots,
                             contentDescription = tr("Действия с чатом", "Chat actions"),
                             tint = du.textMuted,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                     DropdownMenu(
@@ -591,11 +587,11 @@ fun ChatScreen(
                 }
             }
 
-            Surface(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-                color = du.bgPage,
-                border = BorderStroke(1.dp, du.borderSubtle)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(du.bgPage)
             ) {
                 Box(
                     modifier = Modifier
@@ -620,11 +616,13 @@ fun ChatScreen(
                             }
                         }
                 ) {
-                    AsciiBackground(
-                        isEmpty = viewModel.messages.isEmpty(),
-                        rippleTrigger = viewModel.asciiRippleTrigger,
-                        touchController = touchController
-                    )
+                    if (viewModel.messages.isEmpty()) {
+                        AsciiBackground(
+                            isEmpty = true,
+                            rippleTrigger = viewModel.asciiRippleTrigger,
+                            touchController = touchController
+                        )
+                    }
 
                     val bannerEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -796,8 +794,8 @@ fun ChatScreen(
                                     .weight(1f)
                                     .fillMaxWidth()
                                     .nestedScroll(scrollFollowConnection),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+                                verticalArrangement = Arrangement.spacedBy(22.dp)
                             ) {
                                 itemsIndexed(
                                     items = viewModel.messages,
@@ -943,6 +941,31 @@ fun ChatScreen(
         }
 
         AnimatedVisibility(
+            visible = showWorkspacesPage,
+            enter = fadeIn(tween(200, easing = settingsEase)) +
+                slideInVertically(tween(240, easing = settingsEase)) { it / 12 },
+            exit = fadeOut(tween(160, easing = settingsEase)) +
+                slideOutVertically(tween(200, easing = settingsEase)) { it / 12 }
+        ) {
+            WorkspacesScreen(
+                workspaces = viewModel.workspaces,
+                activeWorkspaceId = viewModel.activeWorkspaceId,
+                sessions = viewModel.sessionList.toList(),
+                sessionWorkspaceMap = viewModel.sessionWorkspaceMap,
+                onSelectWorkspace = { id -> viewModel.selectWorkspace(id) },
+                onCreateWorkspace = {
+                    editingWorkspace = null
+                    showWorkspaceModal = true
+                },
+                onEditWorkspace = { ws ->
+                    editingWorkspace = ws
+                    showWorkspaceModal = true
+                },
+                onDismiss = { showWorkspacesPage = false }
+            )
+        }
+
+        AnimatedVisibility(
             visible = viewModel.liveState.active,
             enter = fadeIn(tween(200, easing = settingsEase)) +
                 slideInVertically(tween(240, easing = settingsEase)) { it / 12 },
@@ -1002,20 +1025,9 @@ fun ChatScreen(
 
     if (showAttachSheet) {
         AttachMenuBottomSheet(
-            onPickText = { showTextAttachModal = true },
             onPickPhoto = { launchPicker(PickerTargetKind.PHOTO) },
             onPickFile = { launchPicker(PickerTargetKind.FILE) },
             onDismiss = { showAttachSheet = false }
-        )
-    }
-
-    if (showTextAttachModal) {
-        TextAttachmentModal(
-            onAttach = { name, content ->
-                showTextAttachModal = false
-                viewModel.attachTextAsFile(name, content)
-            },
-            onDismiss = { showTextAttachModal = false }
         )
     }
 
@@ -1063,8 +1075,11 @@ fun ChatScreen(
 
 @Composable
 private fun TopUsageBadgeSlot(viewModel: ChatViewModel) {
-    if (viewModel.messages.isNotEmpty() || viewModel.streaming) {
-        TopUsageBadge(usage = viewModel.liveMetrics)
+    val usage = viewModel.liveMetrics
+    if ((viewModel.messages.isNotEmpty() || viewModel.streaming) &&
+        (viewModel.agentEnabled || usage.contextFraction >= 0.25f)
+    ) {
+        TopUsageBadge(usage = usage)
     }
 }
 

@@ -261,14 +261,30 @@ object AppIcons {
 
     val History: ImageVector by lazy {
         stroke16("History", strokeWidth = 1.35f) {
-            moveTo(13f, 8f)
-            arcTo(5f, 5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4.2f, 4.8f)
-            moveTo(3.5f, 2.8f)
-            verticalLineTo(5.2f)
-            horizontalLineTo(5.9f)
+            // Clock arc from 10 o'clock clockwise around to 9 o'clock (~300 deg)
+            moveTo(3.2f, 6.2f)
+            arcTo(5.1f, 5.1f, 0f, isMoreThanHalf = true, isPositiveArc = true, 3.0f, 8.8f)
+            // Arrow head pointing back at 10 o'clock
+            moveTo(3.2f, 3.4f)
+            verticalLineTo(6.2f)
+            horizontalLineTo(6.0f)
+            // Clock hands
             moveTo(8f, 5.2f)
             verticalLineTo(8.2f)
-            lineTo(10.2f, 9.5f)
+            lineTo(10.2f, 9.6f)
+        }
+    }
+
+    val BarChart: ImageVector by lazy {
+        stroke16("BarChart", strokeWidth = 1.5f) {
+            moveTo(2.4f, 13.2f)
+            horizontalLineTo(13.6f)
+            moveTo(4.4f, 10.6f)
+            verticalLineTo(8.2f)
+            moveTo(8.0f, 10.6f)
+            verticalLineTo(3.6f)
+            moveTo(11.6f, 10.6f)
+            verticalLineTo(6.0f)
         }
     }
 
@@ -370,20 +386,31 @@ object AppIcons {
 
     val Photo: ImageVector by lazy {
         stroke16("Photo", strokeWidth = 1.35f) {
-            moveTo(2.5f, 3.5f)
-            horizontalLineTo(13.5f)
-            verticalLineTo(12.5f)
-            horizontalLineTo(2.5f)
+            // Rounded outer frame (2.2..13.8, r = 1.8)
+            moveTo(4.0f, 2.6f)
+            horizontalLineTo(12.0f)
+            curveTo(13.0f, 2.6f, 13.8f, 3.4f, 13.8f, 4.4f)
+            verticalLineTo(11.6f)
+            curveTo(13.8f, 12.6f, 13.0f, 13.4f, 12.0f, 13.4f)
+            horizontalLineTo(4.0f)
+            curveTo(3.0f, 13.4f, 2.2f, 12.6f, 2.2f, 11.6f)
+            verticalLineTo(4.4f)
+            curveTo(2.2f, 3.4f, 3.0f, 2.6f, 4.0f, 2.6f)
             close()
-            moveTo(6.2f, 6.2f)
-            arcTo(0.8f, 0.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4.6f, 6.2f)
-            arcTo(0.8f, 0.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 6.2f, 6.2f)
+            // Sun dot
+            moveTo(6.35f, 5.75f)
+            arcTo(0.85f, 0.85f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4.65f, 5.75f)
+            arcTo(0.85f, 0.85f, 0f, isMoreThanHalf = true, isPositiveArc = true, 6.35f, 5.75f)
             close()
-            moveTo(3f, 11.8f)
-            lineTo(6.5f, 8.6f)
-            lineTo(9.2f, 11f)
-            lineTo(11f, 9.4f)
-            lineTo(13f, 11.8f)
+            // Clean mountain silhouette
+            moveTo(2.6f, 11.9f)
+            lineTo(6.1f, 8.6f)
+            curveTo(6.5f, 8.2f, 7.1f, 8.2f, 7.5f, 8.6f)
+            lineTo(9.4f, 10.5f)
+            moveTo(8.6f, 9.7f)
+            lineTo(10.4f, 7.9f)
+            curveTo(10.8f, 7.5f, 11.4f, 7.5f, 11.8f, 7.9f)
+            lineTo(13.6f, 9.8f)
         }
     }
 
@@ -414,18 +441,19 @@ object AppIcons {
     }
 
     val Paperclip: ImageVector by lazy {
-        stroke16("Paperclip", strokeWidth = 1.4f) {
-            moveTo(11.4f, 6.4f)
-            lineTo(6.5f, 11.3f)
-            curveTo(5.3f, 12.5f, 3.4f, 12.5f, 2.3f, 11.3f)
-            curveTo(1.2f, 10.2f, 1.2f, 8.3f, 2.3f, 7.2f)
-            lineTo(8.1f, 1.4f)
-            curveTo(9.8f, -0.2f, 12.4f, -0.2f, 14.0f, 1.4f)
-            curveTo(15.6f, 3.0f, 15.6f, 5.6f, 14.0f, 7.2f)
-            lineTo(8.2f, 13.0f)
-            curveTo(7.4f, 13.8f, 6.1f, 13.8f, 5.3f, 13.0f)
-            curveTo(4.5f, 12.2f, 4.5f, 10.9f, 5.3f, 10.1f)
-            lineTo(9.9f, 5.5f)
+        stroke16("Paperclip", strokeWidth = 1.35f) {
+            // Classic diagonal paperclip strictly within 2.0..14.0 viewport
+            moveTo(12.9f, 7.1f)
+            lineTo(7.4f, 12.6f)
+            curveTo(6.1f, 13.9f, 4.0f, 13.9f, 2.7f, 12.6f)
+            curveTo(1.4f, 11.3f, 1.4f, 9.2f, 2.7f, 7.9f)
+            lineTo(8.5f, 2.1f)
+            curveTo(9.4f, 1.2f, 10.8f, 1.2f, 11.7f, 2.1f)
+            curveTo(12.6f, 3.0f, 12.6f, 4.4f, 11.7f, 5.3f)
+            lineTo(6.2f, 10.8f)
+            curveTo(5.7f, 11.3f, 4.9f, 11.3f, 4.4f, 10.8f)
+            curveTo(3.9f, 10.3f, 3.9f, 9.5f, 4.4f, 9.0f)
+            lineTo(9.4f, 4.0f)
         }
     }
 

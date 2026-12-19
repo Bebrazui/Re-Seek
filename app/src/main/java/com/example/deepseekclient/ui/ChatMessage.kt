@@ -214,17 +214,16 @@ fun MessageBubble(
 
                 if (message.text.isNotBlank()) {
                     Surface(
-                        modifier = Modifier.widthIn(max = 316.dp),
-                        shape = RoundedCornerShape(ThemeTokens.RadiusXl),
-                        color = if (du.isDark) du.bgSurface else du.bgSurfaceSub,
-                        border = BorderStroke(1.dp, du.borderSubtle)
+                        modifier = Modifier.widthIn(max = 328.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (du.isDark) du.bgSurface else du.bgSurfaceSub
                     ) {
                         SelectionContainer {
                             Text(
                                 text = message.text,
                                 color = du.textPrimary,
                                 style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
                             )
                         }
                     }
@@ -233,7 +232,7 @@ fun MessageBubble(
 
             if (!isStreaming && message.messageId != null) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -636,13 +635,13 @@ private fun MessageActionIcon(
 ) {
     IconButton(
         onClick = onClick,
-        modifier = Modifier.size(30.dp)
+        modifier = Modifier.size(36.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = description,
             tint = tint,
-            modifier = Modifier.size(15.dp)
+            modifier = Modifier.size(18.dp)
         )
     }
 }

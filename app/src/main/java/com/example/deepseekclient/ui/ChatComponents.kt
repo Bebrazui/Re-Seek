@@ -222,9 +222,7 @@ fun ChatDrawerContent(
     workspaces: List<Workspace> = emptyList(),
     activeWorkspaceId: String? = null,
     sessionWorkspaceMap: Map<String, String> = emptyMap(),
-    onSelectWorkspace: (String?) -> Unit = {},
-    onCreateWorkspace: () -> Unit = {},
-    onEditWorkspace: (Workspace) -> Unit = {},
+    onOpenWorkspaces: () -> Unit = {},
     searchMatches: Map<String, ChatMessageSearchMatch> = emptyMap(),
     indexingSearch: Boolean = false,
     onSearchQueryChanged: (String) -> Unit = {},
@@ -444,124 +442,75 @@ fun ChatDrawerContent(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Folder,
-                        contentDescription = null,
-                        tint = du.textMuted,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = tr("Пространства", "Workspaces"),
-                        color = du.textMuted,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(ThemeTokens.RadiusPill),
-                    color = du.bgSurface,
-                    border = BorderStroke(1.dp, du.borderSubtle),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
-                        .clickable(onClick = onCreateWorkspace)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Add,
-                            contentDescription = tr("Создать пространство", "Create workspace"),
-                            tint = du.textBody,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = tr("Создать", "New"),
-                            color = du.textBody,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-                }
-            }
-
             Spacer(Modifier.height(6.dp))
 
-            Row(
+            val activeWorkspaceName = remember(workspaces, activeWorkspaceId) {
+                workspaces.firstOrNull { it.id == activeWorkspaceId }?.name
+            }
+            Surface(
+                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                color = if (activeWorkspaceId != null) du.accentSoft else du.bgSurface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                    .clickable(onClick = onOpenWorkspaces)
             ) {
-                val generalSelected = activeWorkspaceId == null
-                Surface(
-                    shape = RoundedCornerShape(ThemeTokens.RadiusPill),
-                    color = if (generalSelected) du.accentSoft else du.bgSurface,
-                    border = BorderStroke(1.dp, if (generalSelected) du.borderDefault else du.borderSubtle),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
-                        .clickable { onSelectWorkspace(null) }
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = tr("Общее", "General"),
-                        color = if (generalSelected) du.textPrimary else du.textMuted,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-                workspaces.forEach { ws ->
-                    val selected = activeWorkspaceId == ws.id
-                    Surface(
-                        shape = RoundedCornerShape(ThemeTokens.RadiusPill),
-                        color = if (selected) du.accentSoft else du.bgSurface,
-                        border = BorderStroke(1.dp, if (selected) du.borderDefault else du.borderSubtle),
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
-                            .clickable { onSelectWorkspace(ws.id) }
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
+                            .background(if (activeWorkspaceId != null) du.bgSurface else du.bgSurfaceSub),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            modifier = Modifier.padding(
-                                start = 10.dp,
-                                end = if (selected) 7.dp else 10.dp,
-                                top = 5.dp,
-                                bottom = 5.dp
-                            ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        Icon(
+                            imageVector = AppIcons.Folder,
+                            contentDescription = null,
+                            tint = du.textPrimary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = tr("Пространства", "Workspaces"),
+                            color = du.textPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = activeWorkspaceName ?: tr("Общее", "General"),
+                            color = du.textMuted,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (workspaces.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(du.bgSurfaceSub)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = ws.name,
-                                color = if (selected) du.textPrimary else du.textMuted,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                softWrap = false
+                                text = workspaces.size.toString(),
+                                color = du.textBody,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            if (selected) {
-                                Icon(
-                                    imageVector = AppIcons.Settings,
-                                    contentDescription = tr("Настроить пространство", "Configure workspace"),
-                                    tint = du.textMuted,
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clickable { onEditWorkspace(ws) }
-                                )
-                            }
                         }
                     }
+                    Icon(
+                        imageVector = AppIcons.ExpandMore,
+                        contentDescription = null,
+                        tint = du.textMuted,
+                        modifier = Modifier.size(16.dp).rotate(-90f)
+                    )
                 }
             }
 
@@ -1068,17 +1017,17 @@ fun DeepUpgradeComposer(
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom))
-            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 4.dp)
+            .padding(start = 14.dp, end = 14.dp, bottom = 12.dp, top = 6.dp)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(ThemeTokens.RadiusXl),
+            shape = RoundedCornerShape(24.dp),
             color = du.bgSurface,
-            border = BorderStroke(1.dp, if (focused) du.borderDefault else du.borderSubtle)
+            border = if (focused) BorderStroke(1.dp, du.borderSubtle) else null
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 AnimatedVisibility(
                     visible = !quotedText.isNullOrBlank(),
@@ -1161,24 +1110,16 @@ fun DeepUpgradeComposer(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .padding(horizontal = 2.dp, vertical = 4.dp)
                 ) {
                     if (prompt.isEmpty()) {
-                        AnimatedContent(
-                            targetState = placeholderIdx,
-                            transitionSpec = {
-                                fadeIn(tween(320)) togetherWith fadeOut(tween(240))
-                            },
-                            label = "composerPlaceholder"
-                        ) { idx ->
-                            Text(
-                                text = placeholders[idx % placeholders.size],
-                                color = du.textDim,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = tr("Сообщение для DeepSeek", "Message DeepSeek"),
+                            color = du.textDim,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     BasicTextField(
                         value = prompt,
@@ -1198,12 +1139,11 @@ fun DeepUpgradeComposer(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(ThemeTokens.RadiusPill),
-                        color = du.bgSurface,
-                        border = BorderStroke(1.dp, du.borderSubtle),
+                        shape = CircleShape,
+                        color = du.bgSurfaceSub,
                         modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                            .size(36.dp)
+                            .clip(CircleShape)
                             .clickable(enabled = !streaming, onClick = onOpenAttachSheet)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -1211,7 +1151,7 @@ fun DeepUpgradeComposer(
                                 imageVector = AppIcons.Add,
                                 contentDescription = tr("Прикрепить", "Attach"),
                                 tint = du.textMuted,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -1266,12 +1206,11 @@ fun DeepUpgradeComposer(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
-                        color = if (actionMode == 0) du.bgCode else du.textPrimary.copy(alpha = if (sendEnabled) 1f else 0.35f),
-                        border = if (actionMode == 0) BorderStroke(1.dp, du.borderSubtle) else null,
+                        shape = CircleShape,
+                        color = if (actionMode == 0) du.bgSurfaceSub else du.textPrimary.copy(alpha = if (sendEnabled) 1f else 0.35f),
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                            .size(38.dp)
+                            .clip(CircleShape)
                             .clickable(enabled = actionMode == 0 || sendEnabled) {
                                 when (actionMode) {
                                     0 -> onOpenLiveVoice()
@@ -1291,19 +1230,19 @@ fun DeepUpgradeComposer(
                                         imageVector = AppIcons.VoiceLive,
                                         contentDescription = tr("Голосовой режим", "Live voice"),
                                         tint = du.textPrimary,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                     1 -> Icon(
                                         imageVector = AppIcons.Send,
                                         contentDescription = tr("Отправить", "Send"),
                                         tint = du.bgPage,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                     else -> Icon(
                                         imageVector = AppIcons.Stop,
                                         contentDescription = tr("Остановить", "Stop"),
                                         tint = du.bgPage,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -1401,7 +1340,6 @@ private fun AttachmentPreviewCard(att: ChatAttachment, onRemove: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttachMenuBottomSheet(
-    onPickText: () -> Unit,
     onPickPhoto: () -> Unit,
     onPickFile: () -> Unit,
     onDismiss: () -> Unit
@@ -1442,17 +1380,8 @@ fun AttachMenuBottomSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                AttachSheetTile(
-                    title = tr("Текст", "Text"),
-                    icon = AppIcons.TextDoc,
-                    onClick = {
-                        onDismiss()
-                        onPickText()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
                 AttachSheetTile(
                     title = tr("Фото", "Photo"),
                     icon = AppIcons.Photo,
@@ -1855,14 +1784,14 @@ private fun ComposerModePill(
     }
     Surface(
         shape = RoundedCornerShape(ThemeTokens.RadiusPill),
-        color = if (active) activeSurface else du.bgSurface,
-        border = BorderStroke(1.dp, if (active) activeBorder else du.borderSubtle),
+        color = if (active) activeSurface else du.bgSurfaceSub,
+        border = if (active) BorderStroke(1.dp, activeBorder) else null,
         modifier = Modifier
             .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (active) 10.dp else 8.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = if (active) 12.dp else 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box {
@@ -1870,7 +1799,7 @@ private fun ComposerModePill(
                     imageVector = icon,
                     contentDescription = label,
                     tint = if (active) accentColor else du.textMuted,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(18.dp)
                 )
                 if (indicator && !active) {
                     Box(
@@ -4118,6 +4047,255 @@ private fun buildHighlightedSnippet(
                 append(snippet.substring(bestIdx, bestIdx + bestLen))
             }
             cursor = bestIdx + bestLen
+        }
+    }
+}
+
+@Composable
+fun WorkspacesScreen(
+    workspaces: List<Workspace>,
+    activeWorkspaceId: String?,
+    sessions: List<ChatSession>,
+    sessionWorkspaceMap: Map<String, String>,
+    onSelectWorkspace: (String?) -> Unit,
+    onCreateWorkspace: () -> Unit,
+    onEditWorkspace: (Workspace) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    val generalCount = remember(sessions, sessionWorkspaceMap) {
+        sessions.count { sessionWorkspaceMap[it.id] == null }
+    }
+    val countsByWorkspace = remember(sessions, sessionWorkspaceMap) {
+        sessions.mapNotNull { sessionWorkspaceMap[it.id] }.groupingBy { it }.eachCount()
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = du.bgPage
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.ExpandMore,
+                        contentDescription = tr("Назад", "Back"),
+                        tint = du.textPrimary,
+                        modifier = Modifier.size(20.dp).rotate(90f)
+                    )
+                }
+                Text(
+                    text = tr("Пространства", "Workspaces"),
+                    color = du.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                ModalPrimaryPill(tr("Создать", "New"), onClick = onCreateWorkspace)
+            }
+
+            HorizontalDivider(color = du.borderSubtle)
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val generalActive = activeWorkspaceId == null
+                Surface(
+                    shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+                    color = if (generalActive) du.accentSoft else du.bgSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(ThemeTokens.RadiusLg))
+                        .clickable {
+                            onSelectWorkspace(null)
+                            onDismiss()
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                                .background(du.bgSurfaceSub),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Folder,
+                                contentDescription = null,
+                                tint = du.textPrimary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = tr("Общее", "General"),
+                                color = du.textPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = tr(
+                                    "Чаты без отдельного пространства · $generalCount",
+                                    "Chats outside workspaces · $generalCount"
+                                ),
+                                color = du.textMuted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (generalActive) {
+                            Icon(
+                                imageVector = AppIcons.Check,
+                                contentDescription = tr("Активно", "Active"),
+                                tint = du.textPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (workspaces.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+                        color = du.bgSurface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = tr("Пока нет пространств", "No workspaces yet"),
+                                color = du.textPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = tr(
+                                    "Пространства разделяют чаты, автопамять и системные инструкции по проектам.",
+                                    "Workspaces isolate chats, auto-memory, and custom instructions per project."
+                                ),
+                                color = du.textMuted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                } else {
+                    workspaces.forEach { ws ->
+                        val active = activeWorkspaceId == ws.id
+                        val count = countsByWorkspace[ws.id] ?: 0
+                        Surface(
+                            shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+                            color = if (active) du.accentSoft else du.bgSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(ThemeTokens.RadiusLg))
+                                .clickable {
+                                    onSelectWorkspace(ws.id)
+                                    onDismiss()
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                                        .background(du.bgSurfaceSub),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Folder,
+                                        contentDescription = null,
+                                        tint = du.textPrimary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = ws.name,
+                                            color = du.textPrimary,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Text(
+                                            text = "· $count",
+                                            color = du.textDim,
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                    val preview = ws.instructions.trim()
+                                    Text(
+                                        text = if (preview.isNotEmpty()) {
+                                            preview
+                                        } else {
+                                            tr("Без инструкций", "No instructions")
+                                        },
+                                        color = du.textMuted,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (active) {
+                                    Icon(
+                                        imageVector = AppIcons.Check,
+                                        contentDescription = tr("Активно", "Active"),
+                                        tint = du.textPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onEditWorkspace(ws) },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Settings,
+                                        contentDescription = tr("Настроить пространство", "Configure workspace"),
+                                        tint = du.textMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -268,7 +268,7 @@ internal fun SettingsSectionMenu(
             onClick = { onSelect(SettingsSection.LIMITS) }
         )
         SettingsMenuRow(
-            icon = AppIcons.History,
+            icon = AppIcons.BarChart,
             title = SettingsSection.USAGE.displayTitle(),
             subtitle = usageSubtitle,
             onClick = { onSelect(SettingsSection.USAGE) }
