@@ -291,8 +291,8 @@ class ChatRepository(
     }
 
     private companion object {
-        /** ~30 UI refreshes per second: decouples fast token streams from Compose recomposition. */
-        const val REDUCED_EMIT_INTERVAL_NS = 32_000_000L
+        /** ~60 UI refreshes per second for fluid streaming text pacing. */
+        const val REDUCED_EMIT_INTERVAL_NS = 16_000_000L
     }
 }
 
@@ -306,7 +306,8 @@ data class ChatHistoryMessage(
     val status: String,
     val feedback: String?,
     val tokenStats: TokenUsageStats = TokenUsageStats(),
-    val blocks: List<ChatStreamBlock> = emptyList()
+    val blocks: List<ChatStreamBlock> = emptyList(),
+    val citations: List<SearchCitation> = emptyList()
 )
 
 data class ChatHistoryResult(
@@ -343,7 +344,8 @@ object ChatHistoryParser {
                     status = item.optString("status", "FINISHED"),
                     feedback = item.optString("feedback").takeIf { it.isNotBlank() && it != "null" },
                     tokenStats = UsageBreakdownParser.extract(item),
-                    blocks = extracted.blocks
+                    blocks = extracted.blocks,
+                    citations = extracted.citations
                 )
             )
         }

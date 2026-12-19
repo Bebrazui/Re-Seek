@@ -1,6 +1,9 @@
 package com.example.deepseekclient.ui
 
 import android.net.Uri
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -24,9 +27,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -35,9 +41,11 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.deepseekclient.data.SearchCitation
 
 private sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
@@ -53,128 +61,156 @@ private sealed interface MdBlock {
 fun MarkdownContent(
     text: String,
     isStreaming: Boolean = false,
+    citations: List<SearchCitation> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val du = MaterialTheme.deepUpgrade
-    val blocks = remember(text) { parseMarkdownBlocks(text) }
+    val displaySource = remember(text, isStreaming) {
+        if (isStreaming) stripTrailingIncompleteCitation(text) else text
+    }
+    val blocks = remember(displaySource) { parseMarkdownBlocks(displaySource) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        blocks.forEach { block ->
-            when (block) {
-                is MdBlock.Heading -> {
-                    val fontSize = when (block.level) {
-                        1 -> 20.sp
-                        2 -> 18.sp
-                        3 -> 16.sp
-                        else -> 14.5.sp
-                    }
-                    Text(
-                        text = rememberInlineMarkdown(block.text, du),
-                        color = du.textPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = fontSize,
-                        lineHeight = fontSize * 1.35f
-                    )
-                }
-                is MdBlock.Paragraph -> {
-                    val links = remember(block.text) { extractAlpineFileLinks(block.text) }
-                    if (links.size == 1 && isSingleFileLink(block.text)) {
-                        AlpineFileCard(
-                            label = links.first().label,
-                            path = links.first().path
-                        )
-                    } else {
-                        Text(
-                            text = rememberInlineMarkdown(block.text, du),
-                            color = du.textBody,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        links.forEach { link ->
-                            AlpineFileCard(
-                                label = link.label,
-                                path = link.path,
-                                modifier = Modifier.padding(top = 2.dp)
-                            )
-                        }
-                    }
-                }
-                is MdBlock.Quote -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(2.5.dp)
-                                .fillMaxHeight()
-                                .background(du.borderFocus, RoundedCornerShape(2.dp))
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = rememberInlineMarkdown(block.text, du),
-                            color = du.textMuted,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-                is MdBlock.ListItem -> {
-                    val links = remember(block.text) { extractAlpineFileLinks(block.text) }
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
+        blocks.forEachIndexed { idx, block ->
+            key(idx) {
+                StreamingBlockFadeIn(enabled = isStreaming) {
+                    when (block) {
+                        is MdBlock.Heading -> {
+                            val fontSize = when (block.level) {
+                                1 -> 20.sp
+                                2 -> 18.sp
+                                3 -> 16.sp
+                                else -> 14.5.sp
+                            }
                             Text(
-                                text = block.bullet,
-                                color = du.textMuted,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(end = 8.dp)
-                            )
-                            Text(
-                                text = rememberInlineMarkdown(block.text, du),
-                                color = du.textBody,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f)
+                                text = rememberInlineMarkdown(block.text, du, citations),
+                                color = du.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = fontSize,
+                                lineHeight = fontSize * 1.35f
                             )
                         }
-                        links.forEach { link ->
-                            AlpineFileCard(
-                                label = link.label,
-                                path = link.path,
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
+                        is MdBlock.Paragraph -> {
+                            val links = remember(block.text) { extractAlpineFileLinks(block.text) }
+                            if (links.size == 1 && isSingleFileLink(block.text)) {
+                                AlpineFileCard(
+                                    label = links.first().label,
+                                    path = links.first().path
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = rememberInlineMarkdown(block.text, du, citations),
+                                        color = du.textBody,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    links.forEach { link ->
+                                        AlpineFileCard(
+                                            label = link.label,
+                                            path = link.path,
+                                            modifier = Modifier.padding(top = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        is MdBlock.Quote -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.5.dp)
+                                        .fillMaxHeight()
+                                        .background(du.borderFocus, RoundedCornerShape(2.dp))
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = rememberInlineMarkdown(block.text, du, citations),
+                                    color = du.textMuted,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                        is MdBlock.ListItem -> {
+                            val links = remember(block.text) { extractAlpineFileLinks(block.text) }
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        text = block.bullet,
+                                        color = du.textMuted,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(end = 8.dp)
+                                    )
+                                    Text(
+                                        text = rememberInlineMarkdown(block.text, du, citations),
+                                        color = du.textBody,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                links.forEach { link ->
+                                    AlpineFileCard(
+                                        label = link.label,
+                                        path = link.path,
+                                        modifier = Modifier.padding(start = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                        is MdBlock.Divider -> {
+                            HorizontalDivider(color = du.borderSubtle, modifier = Modifier.padding(vertical = 2.dp))
+                        }
+                        is MdBlock.CodeBlock -> {
+                            val artifactKind = ArtifactDetector.detect(block.lang, block.code)
+                            if (artifactKind != null) {
+                                ArtifactCodeBlock(
+                                    kind = artifactKind,
+                                    lang = block.lang,
+                                    code = block.code,
+                                    isStreaming = isStreaming
+                                )
+                            } else {
+                                MarkdownCodeBlock(lang = block.lang, code = block.code)
+                            }
+                        }
+                        is MdBlock.Table -> {
+                            MarkdownTable(headers = block.headers, rows = block.rows, citations = citations)
                         }
                     }
-                }
-                is MdBlock.Divider -> {
-                    HorizontalDivider(color = du.borderSubtle, modifier = Modifier.padding(vertical = 2.dp))
-                }
-                is MdBlock.CodeBlock -> {
-                    val artifactKind = ArtifactDetector.detect(block.lang, block.code)
-                    if (artifactKind != null) {
-                        ArtifactCodeBlock(
-                            kind = artifactKind,
-                            lang = block.lang,
-                            code = block.code,
-                            isStreaming = isStreaming
-                        )
-                    } else {
-                        MarkdownCodeBlock(lang = block.lang, code = block.code)
-                    }
-                }
-                is MdBlock.Table -> {
-                    MarkdownTable(headers = block.headers, rows = block.rows)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StreamingBlockFadeIn(
+    enabled: Boolean,
+    content: @Composable () -> Unit
+) {
+    if (!enabled) {
+        content()
+        return
+    }
+    val alpha = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        alpha.animateTo(1f, tween(160, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)))
+    }
+    Box(modifier = Modifier.graphicsLayer { this.alpha = alpha.value }) {
+        content()
     }
 }
 
@@ -233,7 +269,11 @@ private fun MarkdownCodeBlock(lang: String, code: String) {
 }
 
 @Composable
-private fun MarkdownTable(headers: List<String>, rows: List<List<String>>) {
+private fun MarkdownTable(
+    headers: List<String>,
+    rows: List<List<String>>,
+    citations: List<SearchCitation> = emptyList()
+) {
     val du = MaterialTheme.deepUpgrade
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -249,7 +289,7 @@ private fun MarkdownTable(headers: List<String>, rows: List<List<String>>) {
             Row(modifier = Modifier.background(du.bgSurfaceSub)) {
                 headers.forEach { cell ->
                     Text(
-                        text = rememberInlineMarkdown(cell, du),
+                        text = rememberInlineMarkdown(cell, du, citations),
                         color = du.textPrimary,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
@@ -263,7 +303,7 @@ private fun MarkdownTable(headers: List<String>, rows: List<List<String>>) {
                     for (c in headers.indices) {
                         val cell = row.getOrNull(c).orEmpty()
                         Text(
-                            text = rememberInlineMarkdown(cell, du),
+                            text = rememberInlineMarkdown(cell, du, citations),
                             color = du.textBody,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.width(140.dp).padding(horizontal = 10.dp, vertical = 7.dp)
@@ -276,16 +316,45 @@ private fun MarkdownTable(headers: List<String>, rows: List<List<String>>) {
 }
 
 @Composable
-private fun rememberInlineMarkdown(source: String, du: DeepUpgradePalette): AnnotatedString =
-    remember(source, du.bgCode, du.textPrimary, du.textBody, du.textMuted) {
-        parseInlineMarkdown(source, du)
+private fun rememberInlineMarkdown(
+    source: String,
+    du: DeepUpgradePalette,
+    citations: List<SearchCitation> = emptyList()
+): AnnotatedString =
+    remember(source, du.bgCode, du.textPrimary, du.textBody, du.textMuted, citations) {
+        parseInlineMarkdown(source, du, citations)
     }
 
-private fun parseInlineMarkdown(source: String, du: DeepUpgradePalette): AnnotatedString = buildAnnotatedString {
+private val CITATION_TAG_RE = Regex("""^\[(?:citation|reference):(\d+)]""", RegexOption.IGNORE_CASE)
+private val TRAILING_PARTIAL_CITATION_RE = Regex("""\[(?:c(?:i(?:t(?:a(?:t(?:i(?:o(?:n(?::\d*)?)?)?)?)?)?)?)?|r(?:e(?:f(?:e(?:r(?:e(?:n(?:c(?:e(?::\d*)?)?)?)?)?)?)?)?)?)$""", RegexOption.IGNORE_CASE)
+
+internal fun stripTrailingIncompleteCitation(raw: String): String =
+    TRAILING_PARTIAL_CITATION_RE.replace(raw, "")
+
+internal fun resolveCitation(num: Int, citations: List<SearchCitation>): SearchCitation? =
+    citations.firstOrNull { it.index == num }
+        ?: citations.getOrNull(num)
+        ?: citations.getOrNull(num - 1)
+
+private fun parseInlineMarkdown(
+    source: String,
+    du: DeepUpgradePalette,
+    citations: List<SearchCitation> = emptyList()
+): AnnotatedString = buildAnnotatedString {
     var i = 0
     val len = source.length
     val linkStyles = TextLinkStyles(
         style = SpanStyle(color = du.textPrimary, textDecoration = TextDecoration.Underline)
+    )
+    val citationLinkStyles = TextLinkStyles(
+        style = SpanStyle(
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = du.textPrimary,
+            background = du.bgCode,
+            baselineShift = BaselineShift(0.22f)
+        )
     )
 
     while (i < len) {
@@ -356,8 +425,40 @@ private fun parseInlineMarkdown(source: String, du: DeepUpgradePalette): Annotat
             }
         }
 
-        // Markdown link: [label](url)
+        // Search citation badge: [reference:0] / [citation:1]
         if (source[i] == '[') {
+            val citeMatch = CITATION_TAG_RE.find(source.substring(i, minOf(len, i + 24)))
+            if (citeMatch != null) {
+                val rawNum = citeMatch.groupValues[1].toIntOrNull()
+                val displayNum = if (rawNum != null) {
+                    if (citeMatch.value.startsWith("[reference:", ignoreCase = true) && rawNum == 0) 1 else rawNum
+                } else {
+                    1
+                }
+                val resolved = rawNum?.let { resolveCitation(it, citations) }
+                val badgeText = " $displayNum "
+                if (resolved != null && (resolved.url.startsWith("http://") || resolved.url.startsWith("https://"))) {
+                    pushLink(LinkAnnotation.Url(url = resolved.url, styles = citationLinkStyles))
+                    append(badgeText)
+                    pop()
+                } else {
+                    pushStyle(
+                        SpanStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = du.textMuted,
+                            background = du.bgCode,
+                            baselineShift = BaselineShift(0.22f)
+                        )
+                    )
+                    append(badgeText)
+                    pop()
+                }
+                i += citeMatch.value.length
+                continue
+            }
+
             val closeBracket = source.indexOf(']', i + 1)
             if (closeBracket > i + 1 && closeBracket + 1 < len && source[closeBracket + 1] == '(') {
                 val closeParen = source.indexOf(')', closeBracket + 2)

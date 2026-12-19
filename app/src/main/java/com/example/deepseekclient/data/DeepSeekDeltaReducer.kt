@@ -39,7 +39,8 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
             rawState = state,
             responseStatus = status,
             tokenStats = stats,
-            blocks = extracted.blocks
+            blocks = extracted.blocks,
+            citations = extracted.citations
         )
     }
 
@@ -50,7 +51,8 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
             val responseText: String,
             val thinkingText: String,
             val searchSummary: String,
-            val blocks: List<ChatStreamBlock> = emptyList()
+            val blocks: List<ChatStreamBlock> = emptyList(),
+            val citations: List<SearchCitation> = emptyList()
         )
 
         private class BlockBuilder(val type: ChatBlockType) {
@@ -62,6 +64,8 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
             val thinking = StringBuilder()
             val search = StringBuilder()
             val blocks = ArrayList<BlockBuilder>()
+            val citations = ArrayList<SearchCitation>()
+            val seenCiteKeys = HashSet<String>()
 
             fun pushBlock(type: ChatBlockType, chunk: String) {
                 if (chunk.isEmpty()) return
@@ -96,7 +100,7 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
                     }
                     "SEARCH", "TOOL_SEARCH" -> {
                         val single = StringBuilder()
-                        appendSearchFragment(fragment, single)
+                        appendSearchFragment(fragment, single, citations, seenCiteKeys)
                         val chunk = single.toString()
                         if (chunk.isNotEmpty()) {
                             search.append(chunk)
@@ -113,11 +117,17 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
                 responseText = answer.toString(),
                 thinkingText = thinking.toString(),
                 searchSummary = search.toString().trim(),
-                blocks = normalizedBlocks
+                blocks = normalizedBlocks,
+                citations = citations
             )
         }
 
-        private fun appendSearchFragment(fragment: JSONObject, out: StringBuilder) {
+        private fun appendSearchFragment(
+            fragment: JSONObject,
+            out: StringBuilder,
+            citationsOut: MutableList<SearchCitation>,
+            seenCiteKeys: MutableSet<String>
+        ) {
             val queries = fragment.optJSONArray("queries")
             if (queries != null && queries.length() > 0) {
                 for (i in 0 until queries.length()) {
@@ -132,16 +142,43 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
                     val item = results.optJSONObject(i) ?: continue
                     val title = item.optString("title").takeIf { it.isNotBlank() && it != "null" }
                     val url = item.optString("url").takeIf { it.isNotBlank() && it != "null" }
+                    val siteName = item.optString("site_name").takeIf { it.isNotBlank() && it != "null" }
+                        ?: url?.let { extractDomain(it) }
+                        ?: ""
                     if (title != null || url != null) {
                         out.append("• ").append(title ?: url)
                         if (title != null && url != null) out.append(" — ").append(url)
                         out.append('\n')
+                    }
+                    if (url != null) {
+                        val rawIdx = if (item.has("cite_index") && !item.isNull("cite_index")) {
+                            item.optInt("cite_index", citationsOut.size + 1)
+                        } else {
+                            citationsOut.size + 1
+                        }
+                        val key = "$rawIdx|$url"
+                        if (seenCiteKeys.add(key)) {
+                            citationsOut.add(
+                                SearchCitation(
+                                    index = rawIdx,
+                                    title = title ?: siteName.ifBlank { url },
+                                    url = url,
+                                    siteName = siteName
+                                )
+                            )
+                        }
                     }
                 }
             }
             val content = fragment.optString("content").takeIf { it.isNotBlank() && it != "null" }
             if (content != null) out.append(content).append('\n')
         }
+
+        private fun extractDomain(url: String): String =
+            url.substringAfter("://", url)
+                .substringBefore('/')
+                .removePrefix("www.")
+                .trim()
     }
 
     private fun applyCommand(root: Any, rawPath: String, operation: String, value: Any): Boolean {
@@ -319,6 +356,13 @@ enum class ChatBlockType {
     RESPONSE
 }
 
+data class SearchCitation(
+    val index: Int,
+    val title: String,
+    val url: String,
+    val siteName: String = ""
+)
+
 data class ChatStreamBlock(
     val type: ChatBlockType,
     val text: String,
@@ -333,5 +377,6 @@ data class DeepSeekChatSnapshot(
     val searchSummary: String = "",
     val responseStatus: String? = null,
     val tokenStats: TokenUsageStats = TokenUsageStats(),
-    val blocks: List<ChatStreamBlock> = emptyList()
+    val blocks: List<ChatStreamBlock> = emptyList(),
+    val citations: List<SearchCitation> = emptyList()
 )

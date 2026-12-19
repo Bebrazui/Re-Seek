@@ -172,6 +172,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     var agentEnabled by mutableStateOf(false)
     var autoApproveCommands by mutableStateOf(container.uiPrefs.isAgentAutoApprove())
         private set
+    var autoExpandThinking by mutableStateOf(container.uiPrefs.isAutoExpandThinking())
+        private set
     var commandTimeoutSec by mutableIntStateOf(container.uiPrefs.agentTimeoutSec())
         private set
     var userMemory by mutableStateOf(container.uiPrefs.userMemory())
@@ -643,7 +645,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         limit5h: Long = this.tokenLimit5h,
         limitDaily: Long = this.tokenLimitDaily,
         limitMonthly: Long = this.tokenLimitMonthly,
-        toolDelayMs: Int = this.toolResultDelayMs
+        toolDelayMs: Int = this.toolResultDelayMs,
+        autoExpandThinking: Boolean = this.autoExpandThinking
     ) {
         val clampedTimeout = timeoutSec.coerceIn(5, 600)
         val clampedScale = uiScale.coerceIn(0.80f, 1.25f)
@@ -661,6 +664,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         tokenLimitMonthly = clampedLimitMonthly
         toolResultDelayMs = clampedToolDelay
         autoApproveCommands = autoApprove
+        this.autoExpandThinking = autoExpandThinking
         agentAutoApprove = autoApprove
         commandTimeoutSec = clampedTimeout
         responseLanguage = cleanLang
@@ -672,6 +676,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         this.appLanguage = appLanguage
         AppI18n.isEnglish = isEnglishUi
         container.uiPrefs.setAgentAutoApprove(autoApprove)
+        container.uiPrefs.setAutoExpandThinking(autoExpandThinking)
         container.uiPrefs.setAgentTimeoutSec(clampedTimeout)
         container.uiPrefs.setResponseLanguage(cleanLang)
         container.uiPrefs.setUserMemory(cleanMemory)
@@ -1486,6 +1491,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 val attachmentsNote = if (withShellAgent) buildAttachmentsNote(attachments) else ""
                 val reasoningBlock = consumeReasoningDirective()
                 var outgoing = buildString {
+                    var appendedMarker = false
                     if (reasoningBlock.isNotEmpty()) {
                         append(reasoningBlock)
                         append("\n\n")
@@ -1505,6 +1511,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             )
                         )
                         append("\n\n[Запрос пользователя]\n")
+                        appendedMarker = true
                         agentDirectiveSent = true
                         connectorsDirectiveSent = true
                         contextHeaderSent = true
@@ -1522,9 +1529,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         if (header.isNotBlank()) {
                             append(header)
                             append("\n\n[Запрос пользователя]\n")
+                            appendedMarker = true
                         }
                         connectorsDirectiveSent = true
                         contextHeaderSent = true
+                    }
+                    if (reasoningBlock.isNotEmpty() && !appendedMarker) {
+                        append("[Запрос пользователя]\n")
                     }
                     if (attachmentsNote.isNotBlank()) {
                         append(attachmentsNote)
@@ -2254,26 +2265,32 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     current.blocks
                 }
                 val nextStatus = snapshot.responseStatus ?: current.status
+                val nextCitations = if (snapshot.citations.isNotEmpty()) {
+                    (current.citations + snapshot.citations).distinctBy { "${it.index}|${it.url}" }
+                } else {
+                    current.citations
+                }
                 if (
                     nextText != current.text ||
                     nextThinking != current.thinking ||
                     nextSearch != current.searchSummary ||
                     nextBlocks != current.blocks ||
-                    nextStatus != current.status
+                    nextStatus != current.status ||
+                    nextCitations != current.citations
                 ) {
                     messages[assistantIndex] = current.copy(
                         text = nextText,
                         thinking = nextThinking,
                         searchSummary = nextSearch,
                         blocks = nextBlocks,
-                        status = nextStatus
+                        status = nextStatus,
+                        citations = nextCitations
                     )
                 }
                 applyServerTokenStats(
                     stats = snapshot.tokenStats,
                     generatedChars = snapshot.responseText.length + snapshot.thinkingText.length
                 )
-                updateUsageMetrics()
             }
             is DeepSeekChatEvent.Title -> {
                 val updated = session?.copy(title = event.content)

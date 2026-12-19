@@ -112,6 +112,23 @@ class ChatHistoryMapperTest {
         val mapped = ChatHistoryMapper.toUiMessages(raw)
         assertEquals(1, mapped.size)
         assertEquals("Сделай калькулятор", mapped[0].text)
+
+        val legacyWithoutMarker = listOf(
+            ChatHistoryMessage(
+                messageId = 15,
+                parentId = 14,
+                role = "USER",
+                content = "[УРОВЕНЬ РАССУЖДЕНИЯ: ОБЫЧНЫЙ]\n" +
+                    "Рассуждай в обычном объёме, без намеренного углубления или сокращения.\n\nэто же gc tune",
+                thinking = "",
+                searchSummary = "",
+                status = "FINISHED",
+                feedback = null
+            )
+        )
+        val mappedLegacy = ChatHistoryMapper.toUiMessages(legacyWithoutMarker)
+        assertEquals(1, mappedLegacy.size)
+        assertEquals("это же gc tune", mappedLegacy[0].text)
     }
 
     @Test

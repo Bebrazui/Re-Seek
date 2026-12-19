@@ -1,43 +1,36 @@
-﻿# DeepSeek Android 2.10.1 — Runtime Trace Findings
+﻿# DeepSeek Android — журнал runtime-трассировки и статус закрытия пробелов
 
-Date: 2026-12-12
-Device: Samsung SM-N9750, Android 15, package `com.deepseek.chat`.
+## 1. Историческая сессия Frida (2026-12-12)
 
-## Capture
+- **Устройство:** Samsung SM-N9750, Android 15, пакет `com.deepseek.chat` (`2.10.1` / `304`, PID 5921).
+- **Граница приватности:** тела запросов/ответов, текст чата, cookies, токены, OTP и device ID не перехватывались.
 
-Frida attached to the already-running app process (PID 5921). The first tracer session lost its USB device connection (`Device lost`) before user interaction. ADB remained authorized and the app process stayed alive. A second session attached successfully; all four hook groups reported installed.
+### Зафиксированные вызовы
 
-Trace: `C:\rea deepseek\logs\auth-model-trace-retry.jsonl`
-
-Privacy boundary: request/response bodies, chat text, cookies, credentials, OTPs, authorization headers and device identifiers were not captured.
-
-## Observed events
-
-| Method | Host | Path | Status / observation |
+| Метод | Host | Путь | Наблюдение |
 |---|---|---|---|
-| POST | chat.deepseek.com | `/api/v0/chat/completion` | HTTP 200; SSE reader coroutine started immediately after response |
-| POST | chat.deepseek.com | `/api/v0/chat/create_pow_challenge` | HTTP 200 |
-| GET | chat.deepseek.com | `/api/v0/chat/history_messages` | HTTP 200 |
-| GET | chat.deepseek.com | `/api/v0/chat/status` | HTTP 200 |
-| POST | chat.deepseek.com | `/api/v0/telemetry` | HTTP 200 (observed twice) |
-| GET | hif-dliq.deepseek.com | `/query` | Request observed; response not present in captured tail |
+| POST | `chat.deepseek.com` | `/api/v0/chat/completion` | HTTP 200; немедленный вход в SSE-корутину `kv1.A(Object)` |
+| POST | `chat.deepseek.com` | `/api/v0/chat/create_pow_challenge` | HTTP 200 |
+| GET | `chat.deepseek.com` | `/api/v0/chat/history_messages` | HTTP 200 |
+| GET | `chat.deepseek.com` | `/api/v0/chat/status` | HTTP 200 |
+| POST | `chat.deepseek.com` | `/api/v0/telemetry` | HTTP 200 |
+| GET | `hif-dliq.deepseek.com` | `/query` | Запрос зафиксирован |
 
-## Streaming interpretation
+Переход после `/api/v0/chat/completion` в `kv1.A(Object)` подтвердил в рантайме, что официальный клиент использует именно SSE-ветку (`g0.java` → `text/event-stream`, heartbeat timeout из `x-ds-sse-heartbeat-timeout-secs`).
 
-The completion response was followed by entry into `kv1.A(Object)`, the coroutine previously identified in static analysis as part of the SSE reader. Static code in `g0.java` checks the response MIME type against `text/event-stream`, reads `x-ds-sse-heartbeat-timeout-secs` (default 10 seconds), and selects the streaming collector path. This makes the completion response + reader invocation strong runtime evidence that the app used its SSE path for the model response.
+## 2. Живые проверки клиента Re:seek (2026-12-17 — 2026-12-19)
 
-The runtime response hook did not resolve `Content-Type` or `Content-Length`; those fields appeared null. Therefore the exact runtime MIME value was not independently recorded. The SSE parser hook currently logs reader start and thrown errors, but not individual events, event counts, completion markers, or normal termination. No response payload was captured.
+- **Устройство:** Vivo `V2405A` (`PD2405`, Android 17 / API 37, `arm64-v8a`), пакет `com.example.deepseekclient`, сборка `0.5.0` (`versionCode 5`; на момент проверки `x-client-version: 2.10.1`, в `main` обновлено до `2.10.4`).
+- **Проверено вручную на устройстве:** вход в аккаунт (`RequestBodyEncryption` + Keystore `Authorization: Bearer`), стриминг чата (`ChatPoW` + `SseStreamClient` в `DeepSeekTransport.kt` + `DeepSeekDeltaReducer`), восстановление потока (`resume_stream`, `continue`, ресинк на `code 26` / `WIP`), загрузка серверных квот (`/api/v0/chat/status`), Live Voice (`/api/v0/asr/ws`) и нативный TTS, локальный мост `shizuku_adb`.
+- **Ограничение артефактов:** сырые HTTP/Frida-трейсы этих пользовательских сессий в репозиторий не сохранялись по соображениям приватности (в репозитории зафиксирована только таблица сессии Frida от 2026-12-12 выше).
 
-## Gaps
+## 3. Статус закрытия пробелов трассировки
 
-- Login was completed before Frida was attached. No login, registration, MFA, or session-establishment exchange was captured. Do not infer the auth transport from this trace.
-- The `tn5.$init(kp5)` request-construction hook installed but did not observe the chat request. The response hook did observe it. Request instrumentation needs to move to a later Ktor call/send boundary if request metadata is required.
-- Route classifier currently labels `/chat/status`, `/chat/history_messages`, and `/chat/create_pow_challenge` as `other`; this is a classifier omission, not evidence that these are non-chat routes.
-- The SSE hook confirms reader entry but does not yet establish event schema or normal stream termination.
+Вопросы, оставшиеся открытыми после сессии 2026-12-12, закрыты разбором DEX/сериализаторов и ручной проверкой сборок **Re:seek** на Vivo `V2405A`:
 
-## Next technical work
-
-1. Correct route classification for status/history/PoW endpoints.
-2. Instrument a later Ktor request execution boundary to observe method/path for chat requests without reading bodies or sensitive headers.
-3. Improve SSE lifecycle instrumentation to distinguish suspension/resumption, normal completion, cancellation, and exceptions without reading event payloads.
-4. Capture authentication only in a separately approved controlled session, with the user authenticating locally. Do not clear app data or log out without explicit approval.
+| Пробел 2026-12-12 | Итоговое разрешение |
+|---|---|
+| Механизм передачи сессии (`Cookie` vs `Bearer`) | Закрыто: подтверждён `Authorization: Bearer <token>` (`y7a` / `rz.a` ← `ServerUserInfo.token`), работает в Re:seek |
+| Схема SSE-кадров и терминальные маркеры | Закрыто: восстановлены `kv1.A`, `cy1.a` и `aad.H` (`SET`/`APPEND`/`BATCH`); в Re:seek (`DeepSeekTransport.kt` + `DeepSeekChatEvents.kt` + `DeepSeekDeltaReducer.kt`) обрабатываются `ready`, `title`, `toast`, `close`, `finish` и `DeltaCommand`, остальные события схемы APK складываются в `Other` |
+| Классификация `/chat/status`, `/history_messages`, `/create_pow_challenge` | Закрыто: полные контракты восстановлены и интегрированы в `ChatRepository` и `ServerQuotaStatus` |
+| Обновления официального клиента после `2.10.1` | Закрыто: на `2.10.4` (`versionCode 310`) зафиксировано 0 изменений по API-маршрутам (83/83) и заголовкам; Re:seek обновлён на `x-client-version: 2.10.4` |

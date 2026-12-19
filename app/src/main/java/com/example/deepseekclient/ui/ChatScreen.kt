@@ -22,6 +22,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -66,8 +67,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -81,6 +87,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @Composable
@@ -220,23 +228,24 @@ fun ChatScreen(
 
     var autoFollowBottom by remember { mutableStateOf(true) }
 
-    LaunchedEffect(listState) {
-        snapshotFlow {
-            val info = listState.layoutInfo
-            val total = info.totalItemsCount
-            val lastVisible = info.visibleItemsInfo.lastOrNull()
-            val nearBottom = if (total == 0 || lastVisible == null) {
-                true
-            } else {
-                lastVisible.index >= total - 1 &&
-                    (lastVisible.offset + lastVisible.size) <= (info.viewportEndOffset + 80)
+    val scrollFollowConnection = remember(listState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                    autoFollowBottom = false
+                }
+                return Offset.Zero
             }
-            Triple(listState.isScrollInProgress, nearBottom, !listState.canScrollForward)
-        }.collect { (scrolling, nearBottom, atEnd) ->
-            if (scrolling && !nearBottom) {
-                autoFollowBottom = false
-            } else if (atEnd) {
-                autoFollowBottom = true
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source == NestedScrollSource.UserInput && !listState.canScrollForward) {
+                    autoFollowBottom = true
+                }
+                return Offset.Zero
             }
         }
     }
@@ -244,21 +253,45 @@ fun ChatScreen(
     LaunchedEffect(viewModel.messages.size) {
         if (viewModel.messages.isNotEmpty()) {
             autoFollowBottom = true
-            listState.scrollToItem(viewModel.messages.size)
+            if (!viewModel.streaming) {
+                listState.animateScrollToItem(viewModel.messages.size)
+            }
         }
     }
 
-    LaunchedEffect(listState) {
-        snapshotFlow {
-            val last = viewModel.messages.lastOrNull()
-            Triple(
-                viewModel.messages.size,
-                (last?.text?.length ?: 0) + (last?.thinking?.length ?: 0) + (last?.searchSummary?.length ?: 0),
-                last?.toolEvents?.size ?: 0
-            )
-        }.collect { (count, _, _) ->
-            if (count > 0 && autoFollowBottom) {
-                listState.scrollToItem(count)
+    LaunchedEffect(listState, viewModel.streaming, autoFollowBottom) {
+        if (!viewModel.streaming || !autoFollowBottom) return@LaunchedEffect
+        val maxPxPerSec = with(density) { 640.dp.toPx() }
+        val tailHintPx = with(density) { 28.dp.toPx() }
+        var lastNanos = 0L
+        while (isActive && autoFollowBottom && viewModel.streaming) {
+            val now = withFrameNanos { it }
+            val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+            lastNanos = now
+            if (listState.isScrollInProgress || !listState.canScrollForward) continue
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull() ?: continue
+            val contentEnd = info.viewportEndOffset - info.afterContentPadding
+            val atLastItem = lastVisible.index >= total - 1
+            val remainingPx = if (atLastItem) {
+                (lastVisible.offset + lastVisible.size - contentEnd).toFloat().coerceAtLeast(0f)
+            } else {
+                val overhang = (lastVisible.offset + lastVisible.size - contentEnd).toFloat().coerceAtLeast(0f)
+                val unseen = (total - 1 - lastVisible.index).coerceAtLeast(1)
+                overhang + unseen * tailHintPx
+            }
+            if (remainingPx > 0.5f) {
+                val damped = remainingPx * (1f - kotlin.math.exp((-dt * 12f).toDouble()).toFloat())
+                val maxStep = (maxPxPerSec * dt).coerceAtLeast(remainingPx * 0.25f)
+                val step = damped.coerceIn(1f, maxStep).coerceAtMost(remainingPx)
+                try {
+                    listState.scroll(MutatePriority.Default) {
+                        scrollBy(step)
+                    }
+                } catch (e: CancellationException) {
+                    if (!isActive) throw e
+                }
             }
         }
     }
@@ -759,7 +792,10 @@ fun ChatScreen(
                             CompositionLocalProvider(LocalTextToolbar provides quoteTextToolbar) {
                             LazyColumn(
                                 state = listState,
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .nestedScroll(scrollFollowConnection),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
@@ -770,6 +806,7 @@ fun ChatScreen(
                                     MessageBubble(
                                         message = message,
                                         isStreaming = viewModel.streaming && index == viewModel.activeAssistantIndex,
+                                        autoExpandThinking = viewModel.autoExpandThinking,
                                         onRegenerate = { viewModel.regenerateAt(index) },
                                         onContinue = { viewModel.continueAt(index) },
                                         onResume = if (index == viewModel.interruptedAssistantIndex && !viewModel.streaming) {
@@ -818,6 +855,7 @@ fun ChatScreen(
         ) {
             DeepUpgradeSettingsScreen(
                 initialAutoApprove = viewModel.autoApproveCommands,
+                initialAutoExpandThinking = viewModel.autoExpandThinking,
                 initialTimeoutSec = viewModel.commandTimeoutSec,
                 initialLanguage = viewModel.responseLanguage,
                 initialMemory = viewModel.userMemory,
@@ -845,7 +883,7 @@ fun ChatScreen(
                 loadingServerStatus = viewModel.loadingServerStatus,
                 serverStatusError = viewModel.serverStatusError,
                 onRefreshServerStatus = { viewModel.refreshServerStatus(force = true) },
-                onSave = { autoApprove, timeoutSec, language, memory, autoMemory, photoMode, fileMode, pickers, uiScale, appLang, economyEnabled, concise, limitsEnabled, limit5h, limitDaily, limitMonthly, toolDelayMs ->
+                onSave = { autoApprove, timeoutSec, language, memory, autoMemory, photoMode, fileMode, pickers, uiScale, appLang, economyEnabled, concise, limitsEnabled, limit5h, limitDaily, limitMonthly, toolDelayMs, autoExpandThinking ->
                     viewModel.saveSettings(
                         autoApprove = autoApprove,
                         timeoutSec = timeoutSec,
@@ -863,7 +901,8 @@ fun ChatScreen(
                         limit5h = limit5h,
                         limitDaily = limitDaily,
                         limitMonthly = limitMonthly,
-                        toolDelayMs = toolDelayMs
+                        toolDelayMs = toolDelayMs,
+                        autoExpandThinking = autoExpandThinking
                     )
                     showSettingsDialog = false
                     settingsInitialSection = null

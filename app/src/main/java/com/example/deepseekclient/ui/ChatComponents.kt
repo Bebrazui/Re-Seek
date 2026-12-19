@@ -2190,6 +2190,7 @@ fun ToolApprovalDialog(
 @Composable
 fun DeepUpgradeSettingsScreen(
     initialAutoApprove: Boolean,
+    initialAutoExpandThinking: Boolean = true,
     initialTimeoutSec: Int,
     initialLanguage: String,
     initialMemory: String,
@@ -2234,13 +2235,15 @@ fun DeepUpgradeSettingsScreen(
         limit5h: Long,
         limitDaily: Long,
         limitMonthly: Long,
-        toolDelayMs: Int
+        toolDelayMs: Int,
+        autoExpandThinking: Boolean
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
     var selectedSection by remember(initialSection) { mutableStateOf(initialSection) }
     var autoApprove by remember(initialAutoApprove) { mutableStateOf(initialAutoApprove) }
+    var autoExpandThinkingDraft by remember(initialAutoExpandThinking) { mutableStateOf(initialAutoExpandThinking) }
     var timeoutDraft by remember(initialTimeoutSec) { mutableStateOf(initialTimeoutSec.toString()) }
     var uiScaleDraft by remember(initialUiScale) { mutableFloatStateOf(initialUiScale.coerceIn(0.80f, 1.25f)) }
     var appLanguageDraft by remember(initialAppLanguage) { mutableStateOf(initialAppLanguage) }
@@ -2342,7 +2345,8 @@ fun DeepUpgradeSettingsScreen(
                         parseLimitDraft(limit5hDraft, initialTokenLimit5h),
                         parseLimitDraft(limitDailyDraft, initialTokenLimitDaily),
                         parseLimitDraft(limitMonthlyDraft, initialTokenLimitMonthly),
-                        toolDelayDraft
+                        toolDelayDraft,
+                        autoExpandThinkingDraft
                     )
                 }
             }
@@ -2483,6 +2487,42 @@ fun DeepUpgradeSettingsScreen(
                                 inactiveTickColor = du.borderDefault
                             ),
                             modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    HorizontalDivider(color = du.borderSubtle)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tr("Автораскрытие раздумий", "Auto-expand thinking"),
+                                color = du.textPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = tr(
+                                    "Раскрывать раздумья и «Работу» во время генерации и сворачивать перед итоговым ответом",
+                                    "Expand thinking and Work while streaming, then collapse when the final answer begins"
+                                ),
+                                color = du.textMuted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = autoExpandThinkingDraft,
+                            onCheckedChange = { autoExpandThinkingDraft = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = du.bgPage,
+                                checkedTrackColor = du.textPrimary,
+                                uncheckedThumbColor = du.textMuted,
+                                uncheckedTrackColor = du.bgCode,
+                                uncheckedBorderColor = du.borderDefault
+                            )
                         )
                     }
 

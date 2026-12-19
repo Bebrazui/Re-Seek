@@ -8,7 +8,7 @@
 
 Native Android client for DeepSeek in Kotlin and Jetpack Compose — built directly on the SSE/WebSocket protocol with an embedded Alpine Linux `proot` shell agent, Shizuku phone automation, a system Digital Assistant floating overlay, Live Voice without third-party API keys, declarative HTTPS connectors, selective cross-chat memory, and sandboxed HTML/SVG artifact previews.
 
-**[Download Latest APK (`v0.5.0`)](https://github.com/Bebrazui/Re-Seek/releases/latest)** · **No telemetry · Android 8.0+ (`arm64-v8a`)**
+**[Download Latest APK (`v0.5.0`)](https://github.com/Bebrazui/Re-Seek/releases/latest)** · **No analytics/crash telemetry (official Shumei/HIF checks only) · Android 8.0+ (`arm64-v8a`)**
 
 ---
 
@@ -29,6 +29,7 @@ Native Android client for DeepSeek in Kotlin and Jetpack Compose — built direc
 - **Native Selection Quote Reply & Temporary Chat:** Highlight any fragment in a message to get a native **Quote** button right next to Copy in Android's floating toolbar, or toggle **Temporary Chat** to skip memory injection/indexing and delete the session on exit.
 - **Server Limits Dashboard & 2-Screen Settings:** Live server quota/mute inspection (`/api/v0/chat/status`), structured limit error cards in chat with reset countdowns, local 5h/daily/monthly token budgets, and a clean two-level Settings hierarchy.
 - **Declarative HTTPS Connectors:** Bundled packs for Shizuku, GitHub, Gmail, Google Calendar, Notion, Telegram, and Open-Meteo plus one-click `.zip` / `https://` pack import with mandatory host/tool inspection, Keystore-encrypted tokens, and `UNTRUSTED_DATA` isolation.
+- **Smooth Streaming, Transitions & Citations (`main` / next release):** 60 Hz delta reducer with frame-synced smooth auto-scroll that yields on finger drag, subtle block fade-in during generation, active shimmer transitions across reasoning and web search, and clickable `[reference:N]`/`[citation:N]` inline badges with source chips.
 - **Reasoning Controls, Token Economy & Sandboxed Previews:** Adjustable reasoning depth, code syntax highlighting with one-tap Downloads export, selective cross-chat memory + workspaces, full-text message search, and locked-down HTML/SVG `WebView` previews.
 
 ---
@@ -58,7 +59,7 @@ flowchart TD
 - **Keystore-Backed Secrets:** Session tokens, HTTP cookies, MFA tickets, and connector credentials are encrypted in Android Keystore (AES-256-GCM) with `android:allowBackup="false"`.
 - **Hardened Boundaries:** `LOCAL` connector execution is restricted exclusively to the bundled `shizuku_adb` pack; third-party imported packs are strictly limited to HTTPS + verified `hosts` allowlists. `TarGzExtractor` rejects dangling symlinks, hardlinks outside root, and oversized headers.
 - **Sandboxed Previews:** Rendered HTML/SVG artifacts run with `allowFileAccess = false`, `allowContentAccess = false`, and `domStorageEnabled = false`.
-- **No Anti-Bot Bypass:** CAPTCHA, MFA, GuestPoW, ChatPoW, and Shumei follow official client flows and prompt the user interactively when verification is needed.
+- **No Anti-Bot Bypass & No Analytics Telemetry:** ByteDance/APM crash and usage telemetry is omitted; CAPTCHA, MFA, GuestPoW, ChatPoW, Shumei, and HIF device-authenticity checks follow official client flows and prompt the user interactively when verification is needed.
 
 ---
 
@@ -92,11 +93,11 @@ To sign a release build via Gradle, export:
 
 ## Documentation
 
-- [RESEARCH.md](RESEARCH.md) — APK structure, API endpoints, serializers, and challenge flows.
-- [CUSTOM_CLIENT_SPEC.md](CUSTOM_CLIENT_SPEC.md) — Recovered protocol contracts and request/response schemas.
-- [AUTH_REGISTRATION_STREAM_AUDIT.md](AUTH_REGISTRATION_STREAM_AUDIT.md) — Auth, SMS/Email verification, RSA+AES payload encryption, and SSE framing audit.
-- [RUNTIME_TRACE_FINDINGS.md](RUNTIME_TRACE_FINDINGS.md) — Runtime instrumentation notes and delta stream verification.
-- [CONNECTORS.md](CONNECTORS.md) — Declarative connector manifest specification (`api: 1`).
+- [RESEARCH.md](RESEARCH.md) — Static analysis of official DeepSeek Android APK (`2.10.1`–`2.10.4` parity): endpoints, headers, and subsystems.
+- [CUSTOM_CLIENT_SPEC.md](CUSTOM_CLIENT_SPEC.md) — Verified protocol contracts, request/response schemas, SSE delta reducer, and quota/error models.
+- [AUTH_REGISTRATION_STREAM_AUDIT.md](AUTH_REGISTRATION_STREAM_AUDIT.md) — Verified auth lifecycle (`Bearer` session, RSA+AES body encryption, `GuestPow`, MFA) and SSE framing audit.
+- [RUNTIME_TRACE_FINDINGS.md](RUNTIME_TRACE_FINDINGS.md) — Frida runtime capture record and resolution status against live client behavior.
+- [CONNECTORS.md](CONNECTORS.md) — Declarative HTTPS connector manifest specification (`api: 1`), pack import, and `shizuku_adb` local bridge boundary.
 
 ---
 

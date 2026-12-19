@@ -3,6 +3,7 @@
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
@@ -52,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,6 +72,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import com.example.deepseekclient.data.AgentToolEvent
 import com.example.deepseekclient.data.ChatBlockType
 import com.example.deepseekclient.data.ChatStreamBlock
+import com.example.deepseekclient.data.SearchCitation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -97,13 +101,15 @@ data class ChatMessage(
     val status: String = "FINISHED",
     val toolEvents: List<AgentToolEvent> = emptyList(),
     val attachmentPreviews: List<MessageAttachmentPreview> = emptyList(),
-    val blocks: List<ChatStreamBlock> = emptyList()
+    val blocks: List<ChatStreamBlock> = emptyList(),
+    val citations: List<SearchCitation> = emptyList()
 )
 
 @Composable
 fun MessageBubble(
     message: ChatMessage,
     isStreaming: Boolean = false,
+    autoExpandThinking: Boolean = true,
     onRegenerate: (() -> Unit)? = null,
     onContinue: (() -> Unit)? = null,
     onResume: (() -> Unit)? = null,
@@ -131,15 +137,22 @@ fun MessageBubble(
         message.fromUser
     ) { mutableStateOf("") }
     val blockStates = remember(blockStateSpec) { parseDisclosureStates(blockStateSpec) }
-    fun cycleThinkingBlock(key: String) {
+    val manualOverrides = remember(
+        message.regenerateMessageId ?: message.messageId,
+        message.fromUser
+    ) { mutableStateMapOf<String, BlockDisclosureState>() }
+    fun cycleThinkingBlock(key: String, currentState: BlockDisclosureState) {
         val next = LinkedHashMap(parseDisclosureStates(blockStateSpec))
-        val updated = nextThinkingState(next[key] ?: BlockDisclosureState.Closed)
+        val updated = nextThinkingState(currentState)
+        manualOverrides[key] = updated
         if (updated == BlockDisclosureState.Closed) next.remove(key) else next[key] = updated
         blockStateSpec = encodeDisclosureStates(next)
     }
-    fun toggleFullBlock(key: String) {
+    fun toggleFullBlock(key: String, currentState: BlockDisclosureState) {
         val next = LinkedHashMap(parseDisclosureStates(blockStateSpec))
-        if (next[key] == null) next[key] = BlockDisclosureState.Full else next.remove(key)
+        val updated = if (currentState == BlockDisclosureState.Closed) BlockDisclosureState.Full else BlockDisclosureState.Closed
+        manualOverrides[key] = updated
+        if (updated == BlockDisclosureState.Closed) next.remove(key) else next[key] = updated
         blockStateSpec = encodeDisclosureStates(next)
     }
 
@@ -301,7 +314,11 @@ fun MessageBubble(
                         val lastResponseIdx = renderedBlocks.indexOfLast { it.type == ChatBlockType.RESPONSE }
                         val timelineItems = remember(renderedBlocks) { groupTimelineBlocks(renderedBlocks) }
 
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(tween(180, easing = easeOut))
+                        ) {
                             timelineItems.forEachIndexed { itemIdx, item ->
                                 if (itemIdx > 0) {
                                     Spacer(Modifier.height(6.dp))
@@ -315,24 +332,25 @@ fun MessageBubble(
                                         val canExpand = processBlockCanExpand(item.block)
                                         val iconTint = processBlockIconTint(item.block)
                                         val isThinking = item.block.type == ChatBlockType.THINK
-                                        val blockState = if (isThinking) {
-                                            blockStates[key] ?: BlockDisclosureState.Closed
-                                        } else if (blockStates[key] != null) {
-                                            BlockDisclosureState.Full
-                                        } else {
-                                            BlockDisclosureState.Closed
-                                        }
+                                        val isSearch = item.block.type == ChatBlockType.SEARCH
                                         val activeTail = isStreaming && itemIdx == timelineItems.lastIndex
+                                        val blockState = resolveEffectiveDisclosureState(
+                                            savedState = if (isThinking) blockStates[key] else blockStates[key]?.let { BlockDisclosureState.Full },
+                                            manualOverride = manualOverrides[key],
+                                            autoExpand = autoExpandThinking && isThinking && canExpand,
+                                            active = activeTail,
+                                            autoState = BlockDisclosureState.Compact
+                                        )
                                         CompactDisclosureBlock(
                                             icon = icon,
                                             title = title,
                                             state = blockState,
                                             onToggle = {
-                                                if (isThinking) cycleThinkingBlock(key) else toggleFullBlock(key)
+                                                if (isThinking) cycleThinkingBlock(key, blockState) else toggleFullBlock(key, blockState)
                                             },
                                             iconTint = iconTint,
                                             expandable = canExpand,
-                                            shimmering = activeTail && isThinking
+                                            shimmering = activeTail && (isThinking || isSearch)
                                         ) { compact ->
                                             ProcessBlockBody(item.block, compact)
                                         }
@@ -340,14 +358,21 @@ fun MessageBubble(
                                     is TimelineItem.WorkGroup -> {
                                         val groupKey = "work_${item.startIndex}"
                                         val groupActive = isStreaming && itemIdx == timelineItems.lastIndex
+                                        val groupState = resolveEffectiveDisclosureState(
+                                            savedState = blockStates[groupKey]?.let { BlockDisclosureState.Full },
+                                            manualOverride = manualOverrides[groupKey],
+                                            autoExpand = autoExpandThinking,
+                                            active = groupActive,
+                                            autoState = BlockDisclosureState.Full
+                                        )
                                         val searchTotal = item.entries.count { it.block.type == ChatBlockType.SEARCH }
                                         var searchOrdinal = 0
                                         val hasFailure = item.entries.any { it.block.toolEvent?.ok == false }
                                         CompactDisclosureBlock(
                                             icon = AppIcons.Work,
                                             title = tr("Работа", "Work"),
-                                            state = if (blockStates[groupKey] != null) BlockDisclosureState.Full else BlockDisclosureState.Closed,
-                                            onToggle = { toggleFullBlock(groupKey) },
+                                            state = groupState,
+                                            onToggle = { toggleFullBlock(groupKey, groupState) },
                                             iconTint = if (hasFailure) du.accentDanger else du.textDim,
                                             shimmering = groupActive
                                         ) { _ ->
@@ -366,23 +391,25 @@ fun MessageBubble(
                                                     }
                                                     val childKey = "proc_${entry.blockIndex}"
                                                     val childThinking = entry.block.type == ChatBlockType.THINK
-                                                    val childActive = groupActive && childThinking && entry.blockIndex == lastBlockIndex
-                                                    val childState = if (childThinking) {
-                                                        blockStates[childKey] ?: BlockDisclosureState.Closed
-                                                    } else if (blockStates[childKey] != null) {
-                                                        BlockDisclosureState.Full
-                                                    } else {
-                                                        BlockDisclosureState.Closed
-                                                    }
+                                                    val childSearch = entry.block.type == ChatBlockType.SEARCH
+                                                    val childCanExpand = processBlockCanExpand(entry.block)
+                                                    val childActive = groupActive && (childThinking || childSearch) && entry.blockIndex == lastBlockIndex
+                                                    val childState = resolveEffectiveDisclosureState(
+                                                        savedState = if (childThinking) blockStates[childKey] else blockStates[childKey]?.let { BlockDisclosureState.Full },
+                                                        manualOverride = manualOverrides[childKey],
+                                                        autoExpand = autoExpandThinking && childThinking && childCanExpand,
+                                                        active = childActive,
+                                                        autoState = BlockDisclosureState.Compact
+                                                    )
                                                     CompactDisclosureBlock(
                                                         icon = processBlockIcon(entry.block),
                                                         title = childTitle,
                                                         state = childState,
                                                         onToggle = {
-                                                            if (childThinking) cycleThinkingBlock(childKey) else toggleFullBlock(childKey)
+                                                            if (childThinking) cycleThinkingBlock(childKey, childState) else toggleFullBlock(childKey, childState)
                                                         },
                                                         iconTint = processBlockIconTint(entry.block),
-                                                        expandable = processBlockCanExpand(entry.block),
+                                                        expandable = childCanExpand,
                                                         shimmering = childActive
                                                     ) { compact ->
                                                         ProcessBlockBody(entry.block, compact)
@@ -394,10 +421,65 @@ fun MessageBubble(
                                     is TimelineItem.Response -> {
                                         val blockStreaming = isStreaming && item.blockIndex == lastResponseIdx
                                         if (blockStreaming) {
-                                            MarkdownContent(text = item.block.text, isStreaming = true)
+                                            MarkdownContent(
+                                                text = item.block.text,
+                                                isStreaming = true,
+                                                citations = message.citations
+                                            )
                                         } else {
                                             SelectionContainer {
-                                                MarkdownContent(text = item.block.text, isStreaming = false)
+                                                MarkdownContent(
+                                                    text = item.block.text,
+                                                    isStreaming = false,
+                                                    citations = message.citations
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (!isStreaming && message.citations.isNotEmpty()) {
+                                val uriHandler = LocalUriHandler.current
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 8.dp)
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    message.citations.take(12).forEachIndexed { idx, cite ->
+                                        val label = cite.siteName.ifBlank { cite.title }.take(22)
+                                        Surface(
+                                            shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+                                            color = du.bgSurface,
+                                            border = BorderStroke(1.dp, du.borderSubtle),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                                                .clickable {
+                                                    runCatching { uriHandler.openUri(cite.url) }
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${cite.index.takeIf { it > 0 } ?: (idx + 1)}",
+                                                    color = du.textPrimary,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                                Text(
+                                                    text = label,
+                                                    color = du.textMuted,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         }
                                     }
@@ -899,6 +981,18 @@ internal fun nextThinkingState(current: BlockDisclosureState): BlockDisclosureSt
     BlockDisclosureState.Closed -> BlockDisclosureState.Compact
     BlockDisclosureState.Compact -> BlockDisclosureState.Full
     BlockDisclosureState.Full -> BlockDisclosureState.Closed
+}
+
+internal fun resolveEffectiveDisclosureState(
+    savedState: BlockDisclosureState?,
+    manualOverride: BlockDisclosureState?,
+    autoExpand: Boolean,
+    active: Boolean,
+    autoState: BlockDisclosureState
+): BlockDisclosureState {
+    if (manualOverride != null) return manualOverride
+    if (savedState != null) return savedState
+    return if (autoExpand && active) autoState else BlockDisclosureState.Closed
 }
 
 private fun parseDisclosureStates(spec: String): Map<String, BlockDisclosureState> {

@@ -118,7 +118,8 @@ object ChatHistoryMapper {
                         feedback = item.feedback ?: prev.feedback,
                         status = item.status,
                         toolEvents = prev.toolEvents + placeholderEvents,
-                        blocks = prev.blocks + stepBlocks
+                        blocks = prev.blocks + stepBlocks,
+                        citations = (prev.citations + item.citations).distinctBy { "${it.index}|${it.url}" }
                     )
                 } else {
                     result += ChatMessage(
@@ -131,7 +132,8 @@ object ChatHistoryMapper {
                         feedback = item.feedback,
                         status = item.status,
                         toolEvents = placeholderEvents,
-                        blocks = stepBlocks
+                        blocks = stepBlocks,
+                        citations = item.citations
                     )
                 }
             }
@@ -182,7 +184,14 @@ object ChatHistoryMapper {
                 if (idx >= 0) idx to marker.length else null
             }
             .minByOrNull { it.first }
-        return if (match != null) trimmed.substring(match.first + match.second) else content
+        if (match != null) return trimmed.substring(match.first + match.second)
+        if (trimmed.startsWith("[УРОВЕНЬ РАССУЖДЕНИЯ:")) {
+            val sep = trimmed.indexOf("\n\n")
+            if (sep >= 0 && sep + 2 < trimmed.length) {
+                return trimmed.substring(sep + 2)
+            }
+        }
+        return content
     }
 
     private data class ParsedToolOutput(

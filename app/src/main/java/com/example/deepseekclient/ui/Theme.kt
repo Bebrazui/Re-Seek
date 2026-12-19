@@ -270,6 +270,12 @@ class DeepSeekUiPrefs(context: Context) {
             .apply()
     }
 
+    fun isAutoExpandThinking(): Boolean = prefs.getBoolean(KEY_AUTO_EXPAND_THINKING, true)
+
+    fun setAutoExpandThinking(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_EXPAND_THINKING, enabled).apply()
+    }
+
     private companion object {
         const val KEY_DARK_THEME = "dark_theme"
         const val KEY_AUTO_APPROVE = "agent_auto_approve"
@@ -289,6 +295,7 @@ class DeepSeekUiPrefs(context: Context) {
         const val KEY_TOKEN_LIMIT_MONTHLY = "token_limit_monthly"
         const val KEY_TOOL_RESULT_DELAY_MS = "tool_result_delay_ms"
         const val KEY_REASONING_LEVEL = "reasoning_level"
+        const val KEY_AUTO_EXPAND_THINKING = "auto_expand_thinking"
     }
 }
 

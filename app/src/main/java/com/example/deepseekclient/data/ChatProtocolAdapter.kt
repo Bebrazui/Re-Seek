@@ -22,7 +22,7 @@ internal fun Request.Builder.withClientHeaders(
 ): Request.Builder = apply {
     header("User-Agent", officialUserAgent())
     header("x-client-platform", "android")
-    header("x-client-version", "2.10.1")
+    header("x-client-version", "2.10.4")
     header("x-client-locale", locale)
     header("x-client-bundle-id", "com.deepseek.chat")
     header("x-client-timezone-offset", timezoneOffsetSeconds.toString())
@@ -39,7 +39,7 @@ private fun officialUserAgent(): String {
     } catch (_: Throwable) {
         0
     }
-    return if (sdk > 0) "DeepSeek/2.10.1 Android/$sdk" else "DeepSeek/2.10.1 Android/34"
+    return if (sdk > 0) "DeepSeek/2.10.4 Android/$sdk" else "DeepSeek/2.10.4 Android/34"
 }
 
 private fun safeDeviceModel(): String? = try {
