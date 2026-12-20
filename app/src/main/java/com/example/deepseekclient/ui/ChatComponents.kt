@@ -1,5 +1,8 @@
 package com.example.deepseekclient.ui
 
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -860,57 +863,70 @@ private fun formatCompactTokens(tokens: Long): String {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EmptyChatStage(
-    onSelectStarter: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSelectStarter: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val du = MaterialTheme.deepUpgrade
+    val anchor = LocalSplashLogoAnchor.current
+    val logoAlpha = remember { Animatable(if (anchor?.splashHoldingLogo == true) 1f else 0f) }
+    val logoY = remember { Animatable(if (anchor?.splashHoldingLogo == true) 0f else 8f) }
     val titleAlpha = remember { Animatable(0f) }
     val titleY = remember { Animatable(10f) }
     val subAlpha = remember { Animatable(0f) }
     val subY = remember { Animatable(10f) }
-    val starters = deepUpgradeStarterPrompts()
-    val pillAlphas = remember { List(starters.size) { Animatable(0f) } }
-    val pillYs = remember { List(starters.size) { Animatable(10f) } }
 
     LaunchedEffect(Unit) {
         val easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+        launch { logoAlpha.animateTo(1f, tween(320, easing = easing)) }
+        launch { logoY.animateTo(0f, tween(320, easing = easing)) }
         launch {
+            delay(40)
             titleAlpha.animateTo(1f, tween(340, easing = easing))
         }
         launch {
+            delay(40)
             titleY.animateTo(0f, tween(340, easing = easing))
         }
         launch {
-            delay(45)
+            delay(85)
             subAlpha.animateTo(1f, tween(340, easing = easing))
         }
         launch {
-            delay(45)
+            delay(85)
             subY.animateTo(0f, tween(340, easing = easing))
-        }
-        starters.indices.forEach { idx ->
-            val delayMs = 80 + idx * 35
-            launch {
-                delay(delayMs.toLong())
-                pillAlphas[idx].animateTo(1f, tween(320, easing = easing))
-            }
-            launch {
-                delay(delayMs.toLong())
-                pillYs[idx].animateTo(0f, tween(320, easing = easing))
-            }
         }
     }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+        val showStaticLogo = anchor?.splashHoldingLogo != true
+        ReSeekLogoMark(
+            progress = 1f,
+            width = 38.dp,
+            height = 44.dp,
+            modifier = Modifier
+                .onGloballyPositioned { coords ->
+                    if (anchor != null) {
+                        val pos = coords.positionInRoot()
+                        anchor.targetWidthPx = coords.size.width.toFloat()
+                        anchor.targetHeightPx = coords.size.height.toFloat()
+                        anchor.targetCenter = androidx.compose.ui.geometry.Offset(
+                            x = pos.x + coords.size.width / 2f,
+                            y = pos.y + coords.size.height / 2f
+                        )
+                    }
+                }
+                .alpha(if (showStaticLogo) logoAlpha.value else 0f)
+                .offset { IntOffset(0, logoY.value.dp.toPx().roundToInt()) }
+        )
+        Spacer(Modifier.height(16.dp))
         Text(
             text = tr("Чем помочь?", "How can I help?"),
             color = du.textPrimary,
@@ -933,33 +949,6 @@ fun EmptyChatStage(
                 .alpha(subAlpha.value)
                 .offset { IntOffset(0, subY.value.dp.toPx().roundToInt()) }
         )
-        Spacer(Modifier.height(16.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            starters.forEachIndexed { idx, item ->
-                Surface(
-                    shape = RoundedCornerShape(ThemeTokens.RadiusPill),
-                    color = du.bgSurface,
-                    border = BorderStroke(1.dp, du.borderSubtle),
-                    modifier = Modifier
-                        .alpha(pillAlphas[idx].value)
-                        .offset { IntOffset(0, pillYs[idx].value.dp.toPx().roundToInt()) }
-                        .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
-                        .clickable { onSelectStarter(item.prompt) }
-                ) {
-                    Text(
-                        text = item.label,
-                        color = du.textBody,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -983,7 +972,6 @@ fun DeepUpgradeComposer(
     agentEnabled: Boolean,
     onToggleAgent: () -> Unit,
     streaming: Boolean,
-    streamStageLabel: String,
     enabledSkills: List<com.example.deepseekclient.data.skills.SkillEntry> = emptyList(),
     onOpenLiveVoice: () -> Unit,
     onSend: () -> Unit,
@@ -1284,25 +1272,16 @@ fun DeepUpgradeComposer(
                                 0f
                             }
                         )
-                        if (streaming && streamStageLabel.isNotBlank()) {
-                            Text(
-                                text = streamStageLabel,
-                                color = du.textMuted,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
-                        }
                     }
 
+                    val actionEnabled = actionMode != 1 || sendEnabled
                     Surface(
                         shape = CircleShape,
-                        color = if (actionMode == 0) du.bgSurfaceSub else du.textPrimary.copy(alpha = if (sendEnabled) 1f else 0.35f),
+                        color = if (actionMode == 0) du.bgSurfaceSub else du.textPrimary.copy(alpha = if (actionMode == 1 && !sendEnabled) 0.35f else 1f),
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .clickable(enabled = actionMode == 0 || sendEnabled) {
+                            .clickable(enabled = actionEnabled) {
                                 when (actionMode) {
                                     0 -> onOpenLiveVoice()
                                     1 -> onSend()

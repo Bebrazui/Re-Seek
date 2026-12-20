@@ -2380,13 +2380,31 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         "[шаг $nextStep/$MAX_AGENT_STEPS — лимит шагов, подведи итог для пользователя без вызова инструментов]\n" +
                             "[TOOL OUTPUT]\n${outputs.joinToString("\n\n")}"
                     } else {
-                        "[TOOL OUTPUT]\n${outputs.joinToString("\n\n")}"
+                        "[TOOL OUTPUT]\n${outputs.joinToString("\n\n")}\n\n[Next tool call: ONLY ```json:tool, never <invoke>/XML/DSML]"
                     }
                 }
             } catch (_: CancellationException) {
                 val idx = activeAssistantIndex
-                if (idx != null && messages.getOrNull(idx)?.messageId != null) {
-                    interruptedAssistantIndex = idx
+                if (idx != null) {
+                    val cur = messages.getOrNull(idx)
+                    if (cur != null && cur.toolEvents.any { it.running }) {
+                        messages[idx] = cur.copy(
+                            toolEvents = cur.toolEvents.map { ev ->
+                                if (ev.running) {
+                                    ev.copy(
+                                        running = false,
+                                        ok = false,
+                                        summary = AppI18n.s("Остановлено", "Stopped")
+                                    )
+                                } else {
+                                    ev
+                                }
+                            }
+                        )
+                    }
+                    if (cur?.messageId != null) {
+                        interruptedAssistantIndex = idx
+                    }
                 }
             } catch (e: Exception) {
                 handleChatException(e, AppI18n.s("Ошибка выполнения агента", "Agent execution failed"))

@@ -1248,7 +1248,6 @@ private fun ChatComposerSlot(
         agentEnabled = viewModel.agentEnabled,
         onToggleAgent = viewModel::toggleAgentMode,
         streaming = viewModel.streaming,
-        streamStageLabel = viewModel.currentStreamStageLabel(),
         enabledSkills = viewModel.enabledSkillsList,
         onOpenLiveVoice = onOpenLiveVoice,
         onSend = viewModel::sendPrompt,

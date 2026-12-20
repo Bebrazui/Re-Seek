@@ -25,7 +25,9 @@ import com.example.deepseekclient.ui.ChatViewModel
 import com.example.deepseekclient.ui.DeepSeekTheme
 import com.example.deepseekclient.ui.HCaptchaDialog
 import com.example.deepseekclient.ui.LocalIsEnglish
+import com.example.deepseekclient.ui.LocalSplashLogoAnchor
 import com.example.deepseekclient.ui.ShumeiCaptchaDialog
+import com.example.deepseekclient.ui.SplashLogoAnchor
 import com.example.deepseekclient.ui.SplashOverlay
 import com.example.deepseekclient.widget.ReSeekWidgetActions
 
@@ -60,9 +62,11 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
             }
 
+            val splashLogoAnchor = remember { SplashLogoAnchor() }
             CompositionLocalProvider(
                 LocalDensity provides scaledDensity,
-                LocalIsEnglish provides isEnglish
+                LocalIsEnglish provides isEnglish,
+                LocalSplashLogoAnchor provides splashLogoAnchor
             ) {
                 DeepSeekTheme(darkTheme = isDark) {
                 Box(modifier = Modifier.fillMaxSize()) {

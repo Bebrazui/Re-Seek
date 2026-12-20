@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Environment
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -178,12 +179,25 @@ class AlpineShellRuntime(context: Context) {
         outThread.start()
         errThread.start()
 
-        val finished = proc.waitFor(clampedTimeout.toLong(), TimeUnit.SECONDS)
-        if (!finished) {
-            proc.destroyForcibly()
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(clampedTimeout.toLong())
+        var finished = false
+        try {
+            while (!finished) {
+                coroutineContext.ensureActive()
+                val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+                if (remainingMs <= 0L) break
+                finished = proc.waitFor(remainingMs.coerceAtMost(100L), TimeUnit.MILLISECONDS)
+            }
+            if (!finished) {
+                proc.destroyForcibly()
+            }
+            outThread.join(1500)
+            errThread.join(1500)
+        } finally {
+            if (proc.isAlive) {
+                proc.destroyForcibly()
+            }
         }
-        outThread.join(1500)
-        errThread.join(1500)
         val code = if (finished) proc.exitValue() else 124
         Log.i(TAG, "proot exit=$code timedOut=$finished outLen=${outBuf.length} errLen=${errBuf.length}")
         ShellExecResult(

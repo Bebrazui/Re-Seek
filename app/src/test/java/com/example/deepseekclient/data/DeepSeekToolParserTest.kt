@@ -82,4 +82,33 @@ class DeepSeekToolParserTest {
         assertTrue(executor.isMutatingTool(calls[1].tool, calls[1].args))
         assertTrue(!executor.isMutatingTool(calls[2].tool, calls[2].args))
     }
+
+    @Test
+    fun extractsPlainInvokeOutsideCodeFencesAndIgnoresInsideFences() {
+        val raw = """
+            Проверяю коннекторы.
+            <invoke name="shell">
+            <parameter name="command">ls -la /app_files/connectors/; echo '---FILES---'</parameter>
+            </invoke>
+        """.trimIndent()
+        val calls = DeepSeekToolParser.extractToolCalls(raw)
+        assertEquals(1, calls.size)
+        assertEquals("shell", calls[0].tool)
+        assertEquals("ls -la /app_files/connectors/; echo '---FILES---'", calls[0].args.getString("command"))
+        assertEquals("Проверяю коннекторы.", DeepSeekToolParser.stripMarkup(raw, isStreaming = false))
+
+        val streamingPartial = "Смотрю\n<invoke name=\"shell\">\n<parameter name=\"command\">ls"
+        assertEquals("Смотрю", DeepSeekToolParser.stripMarkup(streamingPartial, isStreaming = true))
+
+        val fencedExample = """
+            Пример:
+            ```xml
+            <invoke name="shell">
+            <parameter name="command">rm -rf /</parameter>
+            </invoke>
+            ```
+        """.trimIndent()
+        assertTrue(DeepSeekToolParser.extractToolCalls(fencedExample).isEmpty())
+        assertEquals(fencedExample, DeepSeekToolParser.stripMarkup(fencedExample, isStreaming = false))
+    }
 }
