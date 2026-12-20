@@ -138,11 +138,66 @@ class ChatRepository(
     suspend fun currentUser(): Response = transport.execute(protocol.buildCurrentUserRequest())
 
     suspend fun fetchChatStatus(): ServerChatStatus {
-        transport.execute(protocol.buildChatStatusRequest()).use { response ->
+        val base = transport.execute(protocol.buildChatStatusRequest()).use { response ->
             if (!response.isSuccessful) throw response.toHttpStatusException()
             val body = response.body?.string().orEmpty()
-            return ServerQuotaParser.parseChatStatus(body)
+            ServerQuotaParser.parseChatStatus(body)
         }
+        val callSummary = runCatching { probeCallAvailability() }.getOrNull()
+        return base.copy(callProbeSummary = callSummary)
+    }
+
+    private suspend fun probeCallAvailability(): String {
+        val parts = ArrayList<String>(2)
+        runCatching {
+            transport.execute(protocol.buildCallConfigRequest()).use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    parts += "call/config: HTTP ${resp.code}"
+                } else {
+                    val root = org.json.JSONObject(body)
+                    val code = root.optInt("code", -1)
+                    val biz = root.optJSONObject("data")?.optJSONObject("biz_data")
+                        ?: root.optJSONObject("data")
+                        ?: org.json.JSONObject()
+                    val voices = biz.optJSONArray("voices")?.length() ?: 0
+                    val providers = biz.optJSONArray("providers")?.length() ?: 0
+                    val search = if (biz.has("search_enabled")) biz.optBoolean("search_enabled").toString() else "n/a"
+                    val sttLangs = biz.optJSONArray("stt_languages")?.let { arr ->
+                        (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }.joinToString(",")
+                    }.orEmpty().ifBlank { "none" }
+                    val defaultVoice = biz.optString("default_voice_id").takeIf { it.isNotBlank() && it != "null" } ?: "n/a"
+                    val msg = root.optString("msg").takeIf { it.isNotBlank() && it != "null" }
+                    parts += if (code == 0 || voices > 0) {
+                        "call/config: HTTP ${resp.code}, code=$code, voices=$voices, default=$defaultVoice, providers=$providers, search=$search, stt=$sttLangs"
+                    } else {
+                        "call/config: HTTP ${resp.code}, code=$code${msg?.let { " ($it)" }.orEmpty()}"
+                    }
+                }
+            }
+        }.onFailure { err ->
+            parts += "call/config: ${err.javaClass.simpleName}"
+        }
+        runCatching {
+            transport.execute(protocol.buildClientSettingsRequest()).use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    parts += "client/settings: HTTP ${resp.code}"
+                } else {
+                    val root = org.json.JSONObject(body)
+                    val code = root.optInt("code", -1)
+                    val rawCallFlag = Regex("\"call\"\\s*:\\s*(true|false)", RegexOption.IGNORE_CASE)
+                        .findAll(body)
+                        .map { it.groupValues[1].lowercase() }
+                        .distinct()
+                        .joinToString("/")
+                    parts += "client/settings: HTTP ${resp.code}, code=$code, call=${rawCallFlag.ifEmpty { "absent" }}"
+                }
+            }
+        }.onFailure { err ->
+            parts += "client/settings: ${err.javaClass.simpleName}"
+        }
+        return parts.joinToString("\n")
     }
 
     suspend fun stopStream(chatSessionId: String, messageId: Int): Boolean =
@@ -205,13 +260,15 @@ class ChatRepository(
     suspend fun sendFeedback(payload: MessageFeedbackPayload): Boolean =
         transport.execute(protocol.buildMessageFeedbackRequest(payload)).use { it.isSuccessful }
 
-    suspend fun fetchHistory(chatSessionId: String, scenario: String = "default"): ChatHistoryResult {
+    suspend fun fetchHistoryRaw(chatSessionId: String, scenario: String = "default"): String {
         transport.execute(protocol.buildHistoryMessagesRequest(chatSessionId, scenario)).use { response ->
             if (!response.isSuccessful) throw response.toHttpStatusException()
-            val body = response.body?.string().orEmpty()
-            return ChatHistoryParser.parse(body)
+            return response.body?.string().orEmpty()
         }
     }
+
+    suspend fun fetchHistory(chatSessionId: String, scenario: String = "default"): ChatHistoryResult =
+        ChatHistoryParser.parse(fetchHistoryRaw(chatSessionId, scenario))
 
     suspend fun fetchSessionPage(
         cursorPinned: Boolean? = null,

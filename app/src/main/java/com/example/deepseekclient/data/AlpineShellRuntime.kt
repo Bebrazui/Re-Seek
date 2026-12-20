@@ -8,9 +8,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.RandomAccessFile
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Socket
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 data class ShellExecResult(
     val exitCode: Int,
@@ -19,12 +26,39 @@ data class ShellExecResult(
     val timedOut: Boolean
 )
 
+data class AlpineBgTaskSnapshot(
+    val id: String,
+    val command: String,
+    val cwd: String,
+    val running: Boolean,
+    val exitCode: Int?,
+    val startedAtMs: Long,
+    val finishedAtMs: Long?,
+    val logTail: String,
+    val ports: List<Int>,
+    val urls: List<String>
+)
+
+private class AlpineBgTaskEntry(
+    val id: String,
+    val command: String,
+    val cwd: String,
+    val process: Process,
+    val logFile: File,
+    val startedAtMs: Long,
+    @Volatile var finishedAtMs: Long? = null,
+    @Volatile var exitCode: Int? = null
+)
+
 /** Minimal Alpine Linux rootfs runtime executed via Termux proot in nativeLibraryDir. */
 class AlpineShellRuntime(context: Context) {
     private val appContext = context.applicationContext
     private val initMutex = Mutex()
+    private val bgTasks = ConcurrentHashMap<String, AlpineBgTaskEntry>()
+    private val bgSeq = AtomicInteger(0)
 
     val rootDir = File(appContext.filesDir, "alpine_rootfs")
+    private val bgLogDir = File(appContext.filesDir, "bg_tasks")
     private val readyMarker = File(rootDir, ".alpine_ready_3_25")
     private val prootTmpDir = File(appContext.cacheDir, "proot_tmp")
     private val nativeLibDir = File(appContext.applicationInfo.nativeLibraryDir)
@@ -78,18 +112,11 @@ class AlpineShellRuntime(context: Context) {
         }
     }
 
-    suspend fun execute(
-        command: String,
-        cwd: String? = null,
-        timeoutSec: Int = 30
-    ): ShellExecResult = withContext(Dispatchers.IO) {
-        ensureReady().getOrThrow()
+    private fun buildProotProcessBuilder(command: String, cwd: String?): Pair<String, ProcessBuilder> {
         prootTmpDir.mkdirs()
         val effectiveCwd = cwd?.trim()?.takeIf { it.isNotEmpty() } ?: "/root"
-        val clampedTimeout = timeoutSec.coerceIn(5, 600)
         val sdcardHost = Environment.getExternalStorageDirectory().absolutePath
-
-        val args = mutableListOf(
+        val args = listOf(
             prootBinary.absolutePath,
             "--link2symlink",
             "-0",
@@ -111,7 +138,6 @@ class AlpineShellRuntime(context: Context) {
             "-lc",
             command
         )
-
         val pb = ProcessBuilder(args)
         pb.directory(appContext.filesDir)
         pb.environment().apply {
@@ -124,6 +150,17 @@ class AlpineShellRuntime(context: Context) {
             put("HOME", "/root")
             put("PATH", "/system/bin:/system/xbin")
         }
+        return effectiveCwd to pb
+    }
+
+    suspend fun execute(
+        command: String,
+        cwd: String? = null,
+        timeoutSec: Int = 30
+    ): ShellExecResult = withContext(Dispatchers.IO) {
+        ensureReady().getOrThrow()
+        val clampedTimeout = timeoutSec.coerceIn(5, 600)
+        val (_, pb) = buildProotProcessBuilder(command, cwd)
 
         val proc = pb.start()
         val outBuf = StringBuilder()
@@ -156,6 +193,170 @@ class AlpineShellRuntime(context: Context) {
             timedOut = !finished
         )
     }
+
+    suspend fun startBackground(
+        command: String,
+        cwd: String? = null,
+        startupWaitMs: Long = 1200L
+    ): AlpineBgTaskSnapshot = withContext(Dispatchers.IO) {
+        ensureReady().getOrThrow()
+        pruneBackgroundTasks()
+        bgLogDir.mkdirs()
+        val id = "t${bgSeq.incrementAndGet()}"
+        val logFile = File(bgLogDir, "$id.log")
+        val (effectiveCwd, pb) = buildProotProcessBuilder(command, cwd)
+        // Redirect directly to a file so long-running servers/builds never stall on closed or full pipes.
+        pb.redirectErrorStream(true)
+        pb.redirectOutput(ProcessBuilder.Redirect.to(logFile))
+        val proc = pb.start()
+        val entry = AlpineBgTaskEntry(
+            id = id,
+            command = command,
+            cwd = effectiveCwd,
+            process = proc,
+            logFile = logFile,
+            startedAtMs = System.currentTimeMillis()
+        )
+        bgTasks[id] = entry
+        Thread {
+            val code = runCatching { proc.waitFor() }.getOrDefault(-1)
+            entry.exitCode = code
+            entry.finishedAtMs = System.currentTimeMillis()
+        }.apply {
+            isDaemon = true
+            name = "alpine-bg-$id"
+            start()
+        }
+        if (startupWaitMs > 0) {
+            runCatching { proc.waitFor(startupWaitMs.coerceAtMost(5_000L), TimeUnit.MILLISECONDS) }
+        }
+        snapshotOf(entry, tailLines = 40)
+    }
+
+    fun listBackgroundTasks(): List<AlpineBgTaskSnapshot> =
+        bgTasks.values.sortedByDescending { it.startedAtMs }.map { snapshotOf(it, tailLines = 8) }
+
+    fun getBackgroundTask(id: String, tailLines: Int = 80): AlpineBgTaskSnapshot? {
+        val entry = bgTasks[id.trim()] ?: return null
+        return snapshotOf(entry, tailLines = tailLines.coerceIn(1, 300))
+    }
+
+    suspend fun stopBackgroundTask(id: String): AlpineBgTaskSnapshot? = withContext(Dispatchers.IO) {
+        val entry = bgTasks[id.trim()] ?: return@withContext null
+        if (entry.process.isAlive) {
+            entry.process.destroy()
+            val exited = runCatching { entry.process.waitFor(600, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+            if (!exited && entry.process.isAlive) {
+                entry.process.destroyForcibly()
+                runCatching { entry.process.waitFor(600, TimeUnit.MILLISECONDS) }
+            }
+        }
+        if (!entry.process.isAlive && entry.exitCode == null) {
+            entry.exitCode = runCatching { entry.process.exitValue() }.getOrNull()
+            entry.finishedAtMs = System.currentTimeMillis()
+        }
+        snapshotOf(entry, tailLines = 30)
+    }
+
+    private fun snapshotOf(entry: AlpineBgTaskEntry, tailLines: Int): AlpineBgTaskSnapshot {
+        val alive = entry.process.isAlive
+        val code = if (alive) null else (entry.exitCode ?: runCatching { entry.process.exitValue() }.getOrNull())
+        val tail = readTail(entry.logFile, tailLines, MAX_BG_TAIL_CHARS)
+        val ports = if (alive) detectReachablePorts(entry.command + "\n" + tail) else emptyList()
+        val urls = buildExposedUrls(ports)
+        return AlpineBgTaskSnapshot(
+            id = entry.id,
+            command = entry.command,
+            cwd = entry.cwd,
+            running = alive,
+            exitCode = code,
+            startedAtMs = entry.startedAtMs,
+            finishedAtMs = entry.finishedAtMs,
+            logTail = tail,
+            ports = ports,
+            urls = urls
+        )
+    }
+
+    private fun pruneBackgroundTasks() {
+        val finished = bgTasks.values.filter { !it.process.isAlive }.sortedBy { it.startedAtMs }
+        val excess = bgTasks.size - MAX_BG_TASKS + 1
+        if (excess > 0) {
+            finished.take(excess).forEach { entry ->
+                bgTasks.remove(entry.id)
+                runCatching { entry.logFile.delete() }
+            }
+        }
+    }
+
+    private fun readTail(file: File, maxLines: Int, maxChars: Int): String {
+        if (!file.isFile) return ""
+        return runCatching {
+            RandomAccessFile(file, "r").use { raf ->
+                val len = raf.length()
+                if (len <= 0L) return@use ""
+                val readLen = minOf(len, maxChars.toLong() * 2L).toInt()
+                raf.seek(len - readLen)
+                val buf = ByteArray(readLen)
+                raf.readFully(buf)
+                val text = String(buf, Charsets.UTF_8)
+                val lines = text.lines()
+                lines.takeLast(maxLines).joinToString("\n").takeLast(maxChars).trimEnd()
+            }
+        }.getOrDefault("")
+    }
+
+    private fun detectReachablePorts(hintText: String): List<Int> {
+        val candidates = LinkedHashSet<Int>()
+        // Parse listening ports from /proc/net/tcp{,6} when readable in this kernel context.
+        listOf("/proc/net/tcp", "/proc/net/tcp6").forEach { path ->
+            runCatching {
+                File(path).useLines { lines ->
+                    lines.drop(1).forEach { line ->
+                        val cols = line.trim().split(Regex("\\s+"))
+                        if (cols.size >= 4 && cols[3] == "0A") {
+                            val portHex = cols[1].substringAfter(':', "")
+                            val port = portHex.toIntOrNull(16)
+                            if (port != null && port in 1024..65535) candidates += port
+                        }
+                    }
+                }
+            }
+        }
+        // Also extract explicit port hints from command/output and verify with a fast TCP probe.
+        BG_PORT_HINT_RE.findAll(hintText).forEach { m ->
+            val port = m.groupValues.drop(1).firstOrNull { it.isNotEmpty() }?.toIntOrNull()
+            if (port != null && port in 1024..65535) candidates += port
+        }
+        return candidates.filter { isLoopbackPortOpen(it) }.sorted()
+    }
+
+    private fun isLoopbackPortOpen(port: Int): Boolean = runCatching {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), 120)
+            true
+        }
+    }.getOrDefault(false)
+
+    private fun buildExposedUrls(ports: List<Int>): List<String> {
+        if (ports.isEmpty()) return emptyList()
+        val lanIp = findLanIpv4()
+        return buildList {
+            ports.forEach { port ->
+                add("http://127.0.0.1:$port")
+                if (lanIp != null) add("http://$lanIp:$port")
+            }
+        }
+    }
+
+    private fun findLanIpv4(): String? = runCatching {
+        NetworkInterface.getNetworkInterfaces()?.toList()?.firstNotNullOfOrNull { ni ->
+            if (!ni.isUp || ni.isLoopback) return@firstNotNullOfOrNull null
+            ni.inetAddresses.toList().firstOrNull { addr ->
+                addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress
+            }?.hostAddress
+        }
+    }.getOrNull()
 
     /** Resolves an agent file path (/sdcard/... maps directly to shared storage, other paths inside Alpine rootfs). */
     fun resolveHostFile(rawPath: String): File {
@@ -211,5 +412,11 @@ class AlpineShellRuntime(context: Context) {
         private const val ALPINE_ASSET = "alpine-minirootfs-aarch64.tgz.bin"
         private const val ALPINE_ASSET_SHA256 = "d5b86450b26f7c28fd3a9384615e5b7054d1fb16addcabd8444478598dfb7672"
         private const val MAX_STREAM_CHARS = 24_000
+        private const val MAX_BG_TASKS = 20
+        private const val MAX_BG_TAIL_CHARS = 12_000
+        private val BG_PORT_HINT_RE = Regex(
+            """(?:https?://(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::\]):(\d{2,5})|http\.server\s+(\d{2,5})|listening\s+on\s+(?:\S*:)?(\d{2,5})|port\s*[:=]\s*(\d{2,5}))""",
+            RegexOption.IGNORE_CASE
+        )
     }
 }

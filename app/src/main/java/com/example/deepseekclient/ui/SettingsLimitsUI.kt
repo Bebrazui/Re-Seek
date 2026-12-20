@@ -52,6 +52,7 @@ import java.util.Locale
 
 enum class SettingsSection {
     GENERAL,
+    LIVE,
     LIMITS,
     USAGE,
     MEMORY,
@@ -61,6 +62,7 @@ enum class SettingsSection {
 @Composable
 fun SettingsSection.displayTitle(): String = when (this) {
     SettingsSection.GENERAL -> tr("Основное", "General")
+    SettingsSection.LIVE -> tr("Live-режим", "Live mode")
     SettingsSection.LIMITS -> tr("Лимиты", "Limits")
     SettingsSection.USAGE -> tr("Статистика", "Usage")
     SettingsSection.MEMORY -> tr("Память", "Memory")
@@ -204,6 +206,11 @@ internal fun SettingsSectionMenu(
     hasUserMemory: Boolean,
     photoMode: String,
     fileMode: String,
+    liveReactionsEnabled: Boolean = false,
+    liveReactionsPreparing: Boolean = false,
+    liveReactionsReadyCount: Int = 0,
+    liveReactionsTotalCount: Int = 0,
+    liveReactionsDone: Int = 0,
     onSelect: (SettingsSection) -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
@@ -253,12 +260,37 @@ internal fun SettingsSectionMenu(
         "Photo and file pickers for attachments"
     )
 
+    val liveSubtitle = when {
+        liveReactionsPreparing -> tr(
+            "Подготовка реакций: $liveReactionsDone/$liveReactionsTotalCount",
+            "Preparing reactions: $liveReactionsDone/$liveReactionsTotalCount"
+        )
+        liveReactionsEnabled && liveReactionsTotalCount > 0 && liveReactionsReadyCount == liveReactionsTotalCount -> tr(
+            "Быстрые реакции: готово $liveReactionsReadyCount/$liveReactionsTotalCount",
+            "Quick reactions: ready $liveReactionsReadyCount/$liveReactionsTotalCount"
+        )
+        liveReactionsEnabled -> tr(
+            "Быстрые реакции: $liveReactionsReadyCount/$liveReactionsTotalCount",
+            "Quick reactions: $liveReactionsReadyCount/$liveReactionsTotalCount"
+        )
+        else -> tr(
+            "Быстрые реакции и поддакивания",
+            "Quick reactions and backchannels"
+        )
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsMenuRow(
             icon = AppIcons.Settings,
             title = SettingsSection.GENERAL.displayTitle(),
             subtitle = generalSubtitle,
             onClick = { onSelect(SettingsSection.GENERAL) }
+        )
+        SettingsMenuRow(
+            icon = AppIcons.VoiceLive,
+            title = SettingsSection.LIVE.displayTitle(),
+            subtitle = liveSubtitle,
+            onClick = { onSelect(SettingsSection.LIVE) }
         )
         SettingsMenuRow(
             icon = AppIcons.Gauge,
@@ -562,6 +594,21 @@ internal fun ServerLimitsSectionContent(
                         ServerQuotaRow(quota = quota, nowMs = nowMs, isRu = isRu)
                     }
                 }
+            }
+            serverStatus?.callProbeSummary?.takeIf { it.isNotBlank() }?.let { probe ->
+                HorizontalDivider(color = du.borderSubtle)
+                Text(
+                    text = tr("Доступность звонка", "Call availability"),
+                    color = du.textPrimary,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = probe,
+                    color = du.textMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                )
             }
         }
     }

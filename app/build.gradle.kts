@@ -11,8 +11,11 @@ android {
         applicationId = "com.example.deepseekclient"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
     val releaseKeystoreFile = System.getenv("RE_SEEK_KEYSTORE_PATH")
         ?.takeIf { it.isNotBlank() }
@@ -66,6 +69,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    implementation("com.tencent.liteav:LiteAVSDK_TRTC:13.4.0.20477")
     debugImplementation("androidx.compose.ui:ui-tooling:1.7.8")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

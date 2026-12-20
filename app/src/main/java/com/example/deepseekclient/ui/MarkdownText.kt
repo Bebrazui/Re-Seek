@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -28,11 +29,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -65,16 +76,29 @@ fun MarkdownContent(
     modifier: Modifier = Modifier
 ) {
     val du = MaterialTheme.deepUpgrade
-    val displaySource = remember(text, isStreaming) {
+    val rawSource = remember(text, isStreaming) {
         if (isStreaming) stripTrailingIncompleteCitation(text) else text
     }
-    val blocks = remember(displaySource) { parseMarkdownBlocks(displaySource) }
+    val displaySource = rememberStreamPacedText(rawSource, isStreaming)
+    val (stablePrefix, tailSource) = remember(displaySource, isStreaming) {
+        if (isStreaming) splitStableMarkdownPrefix(displaySource) else "" to displaySource
+    }
+    val stableBlocks = remember(stablePrefix) {
+        if (stablePrefix.isEmpty()) emptyList() else parseMarkdownBlocks(stablePrefix)
+    }
+    val tailBlocks = remember(tailSource) {
+        if (tailSource.isEmpty()) emptyList() else parseMarkdownBlocks(tailSource)
+    }
+    val blocks = remember(stableBlocks, tailBlocks) {
+        if (stableBlocks.isEmpty()) tailBlocks else stableBlocks + tailBlocks
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         blocks.forEachIndexed { idx, block ->
+            val isActiveTail = isStreaming && idx == blocks.lastIndex
             key(idx) {
                 StreamingBlockFadeIn(enabled = isStreaming) {
                     when (block) {
@@ -85,8 +109,9 @@ fun MarkdownContent(
                                 3 -> 16.sp
                                 else -> 14.5.sp
                             }
+                            val rendered = rememberInlineMarkdown(block.text, du, citations)
                             Text(
-                                text = rememberInlineMarkdown(block.text, du, citations),
+                                text = if (isActiveTail) applyTailWordFade(rendered, du.textPrimary) else rendered,
                                 color = du.textPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = fontSize,
@@ -101,9 +126,10 @@ fun MarkdownContent(
                                     path = links.first().path
                                 )
                             } else {
+                                val rendered = rememberInlineMarkdown(block.text, du, citations)
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        text = rememberInlineMarkdown(block.text, du, citations),
+                                        text = if (isActiveTail) applyTailWordFade(rendered, du.textBody) else rendered,
                                         color = du.textBody,
                                         style = MaterialTheme.typography.bodyMedium
                                     )
@@ -118,6 +144,7 @@ fun MarkdownContent(
                             }
                         }
                         is MdBlock.Quote -> {
+                            val rendered = rememberInlineMarkdown(block.text, du, citations)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -131,7 +158,7 @@ fun MarkdownContent(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = rememberInlineMarkdown(block.text, du, citations),
+                                    text = if (isActiveTail) applyTailWordFade(rendered, du.textMuted) else rendered,
                                     color = du.textMuted,
                                     style = MaterialTheme.typography.bodyMedium
                                 )
@@ -139,6 +166,7 @@ fun MarkdownContent(
                         }
                         is MdBlock.ListItem -> {
                             val links = remember(block.text) { extractAlpineFileLinks(block.text) }
+                            val rendered = rememberInlineMarkdown(block.text, du, citations)
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -155,7 +183,7 @@ fun MarkdownContent(
                                         modifier = Modifier.padding(end = 8.dp)
                                     )
                                     Text(
-                                        text = rememberInlineMarkdown(block.text, du, citations),
+                                        text = if (isActiveTail) applyTailWordFade(rendered, du.textBody) else rendered,
                                         color = du.textBody,
                                         style = MaterialTheme.typography.bodyMedium,
                                         modifier = Modifier.weight(1f)
@@ -183,7 +211,11 @@ fun MarkdownContent(
                                     isStreaming = isStreaming
                                 )
                             } else {
-                                MarkdownCodeBlock(lang = block.lang, code = block.code)
+                                MarkdownCodeBlock(
+                                    lang = block.lang,
+                                    code = block.code,
+                                    isStreaming = isActiveTail
+                                )
                             }
                         }
                         is MdBlock.Table -> {
@@ -194,6 +226,102 @@ fun MarkdownContent(
             }
         }
     }
+}
+
+@Composable
+private fun rememberStreamPacedText(source: String, isStreaming: Boolean): String {
+    if (!isStreaming) return source
+    val latestSource by rememberUpdatedState(source)
+    var shownFloat by remember { mutableFloatStateOf(source.length.toFloat()) }
+
+    if (source.length < shownFloat.toInt()) {
+        shownFloat = source.length.toFloat()
+    }
+
+    LaunchedEffect(Unit) {
+        var lastNanos = 0L
+        while (isActive) {
+            val now = withFrameNanos { it }
+            val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+            lastNanos = now
+            val target = latestSource.length
+            if (target < shownFloat.toInt()) {
+                shownFloat = target.toFloat()
+            } else if (shownFloat < target.toFloat()) {
+                shownFloat = computeNextStreamShown(shownFloat, target, dt)
+            }
+        }
+    }
+
+    val shownInt = shownFloat.toInt().coerceIn(0, source.length)
+    return if (shownInt == source.length) source else source.substring(0, shownInt)
+}
+
+internal fun computeNextStreamShown(shown: Float, target: Int, dtSec: Float): Float {
+    val targetF = target.toFloat()
+    if (targetF <= shown) return targetF
+    val lag = targetF - shown
+    val charsPerSec = when {
+        lag > 120f -> maxOf(150f, lag * 6.5f)
+        lag > 24f -> (lag * 5.2f).coerceIn(110f, 480f)
+        else -> maxOf(85f, lag * 6.5f)
+    }
+    return (shown + charsPerSec * dtSec).coerceAtMost(targetF)
+}
+
+internal fun applyTailWordFade(
+    text: AnnotatedString,
+    baseColor: Color,
+    tailWords: Int = 4
+): AnnotatedString {
+    if (text.length < 4 || tailWords <= 0) return text
+    val raw = text.text
+    val ranges = ArrayList<IntRange>(tailWords)
+    var i = raw.lastIndex
+    while (i >= 0 && ranges.size < tailWords) {
+        while (i >= 0 && raw[i].isWhitespace()) i--
+        if (i < 0) break
+        val end = i + 1
+        while (i >= 0 && !raw[i].isWhitespace()) i--
+        ranges.add((i + 1) until end)
+    }
+    if (ranges.isEmpty()) return text
+    val denom = (ranges.size - 1).coerceAtLeast(1).toFloat()
+    return buildAnnotatedString {
+        append(text)
+        ranges.forEachIndexed { rank, range ->
+            // rank 0 is the newest word at the end of the block
+            val alpha = if (ranges.size == 1) 0.42f else (0.34f + (rank / denom) * 0.58f).coerceIn(0.34f, 0.92f)
+            addStyle(
+                style = SpanStyle(color = baseColor.copy(alpha = alpha)),
+                start = range.first,
+                end = range.last + 1
+            )
+        }
+    }
+}
+
+internal fun splitStableMarkdownPrefix(raw: String): Pair<String, String> {
+    if (raw.isEmpty()) return "" to ""
+    val normalized = if ('\r' in raw) raw.replace("\r\n", "\n") else raw
+    var inFence = false
+    var lastSplit = 0
+    var pos = 0
+    val len = normalized.length
+    while (pos < len) {
+        val nl = normalized.indexOf('\n', pos)
+        val lineEnd = if (nl == -1) len else nl
+        val trimmed = normalized.substring(pos, lineEnd).trim()
+        if (trimmed.startsWith("```")) {
+            inFence = !inFence
+        } else if (!inFence && trimmed.isEmpty() && nl != -1) {
+            lastSplit = nl + 1
+        }
+        if (nl == -1) break
+        pos = nl + 1
+    }
+    if (lastSplit <= 0 || lastSplit >= len) return "" to normalized
+    return normalized.substring(0, lastSplit) to normalized.substring(lastSplit)
 }
 
 @Composable
@@ -215,10 +343,34 @@ private fun StreamingBlockFadeIn(
 }
 
 @Composable
-private fun MarkdownCodeBlock(lang: String, code: String) {
+private fun MarkdownCodeBlock(
+    lang: String,
+    code: String,
+    isStreaming: Boolean = false
+) {
     val du = MaterialTheme.deepUpgrade
-    val highlighted = remember(code, lang, du.isDark) {
-        CodeSyntaxHighlighter.highlight(code, lang, du.isDark)
+    var highlighted by remember(lang, du.isDark) {
+        mutableStateOf(CodeSyntaxHighlighter.highlight(code, lang, du.isDark))
+    }
+    var lastHighlightMs by remember(lang, du.isDark) {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
+
+    LaunchedEffect(code, lang, du.isDark, isStreaming) {
+        if (!isStreaming) {
+            highlighted = CodeSyntaxHighlighter.highlight(code, lang, du.isDark)
+            lastHighlightMs = System.currentTimeMillis()
+            return@LaunchedEffect
+        }
+        val elapsed = System.currentTimeMillis() - lastHighlightMs
+        if (elapsed >= 140L) {
+            highlighted = CodeSyntaxHighlighter.highlight(code, lang, du.isDark)
+            lastHighlightMs = System.currentTimeMillis()
+        } else {
+            delay(140L - elapsed)
+            highlighted = CodeSyntaxHighlighter.highlight(code, lang, du.isDark)
+            lastHighlightMs = System.currentTimeMillis()
+        }
     }
 
     Surface(
@@ -281,33 +433,44 @@ private fun MarkdownTable(
         color = du.bgSurface,
         border = BorderStroke(1.dp, du.borderSubtle)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-        ) {
-            Row(modifier = Modifier.background(du.bgSurfaceSub)) {
-                headers.forEach { cell ->
-                    Text(
-                        text = rememberInlineMarkdown(cell, du, citations),
-                        color = du.textPrimary,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.width(140.dp).padding(horizontal = 10.dp, vertical = 7.dp)
-                    )
-                }
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val colCount = headers.size.coerceAtLeast(1)
+            val minColWidth = 112.dp
+            val fitWidth = maxWidth / colCount
+            val colWidth = if (fitWidth > minColWidth) fitWidth else minColWidth
+            val needsScroll = fitWidth < minColWidth
+            val contentModifier = if (needsScroll) {
+                Modifier.horizontalScroll(rememberScrollState())
+            } else {
+                Modifier.fillMaxWidth()
             }
-            rows.forEach { row ->
-                HorizontalDivider(color = du.borderSubtle)
-                Row {
-                    for (c in headers.indices) {
-                        val cell = row.getOrNull(c).orEmpty()
+            Column(modifier = contentModifier) {
+                Row(
+                    modifier = (if (needsScroll) Modifier else Modifier.fillMaxWidth())
+                        .background(du.bgSurfaceSub)
+                ) {
+                    headers.forEach { cell ->
                         Text(
                             text = rememberInlineMarkdown(cell, du, citations),
-                            color = du.textBody,
+                            color = du.textPrimary,
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.width(140.dp).padding(horizontal = 10.dp, vertical = 7.dp)
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.width(colWidth).padding(horizontal = 10.dp, vertical = 7.dp)
                         )
+                    }
+                }
+                rows.forEach { row ->
+                    HorizontalDivider(color = du.borderSubtle)
+                    Row(modifier = if (needsScroll) Modifier else Modifier.fillMaxWidth()) {
+                        for (c in headers.indices) {
+                            val cell = row.getOrNull(c).orEmpty()
+                            Text(
+                                text = rememberInlineMarkdown(cell, du, citations),
+                                color = du.textBody,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.width(colWidth).padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -336,13 +499,25 @@ internal fun resolveCitation(num: Int, citations: List<SearchCitation>): SearchC
         ?: citations.getOrNull(num)
         ?: citations.getOrNull(num - 1)
 
-private fun parseInlineMarkdown(
+internal fun parseInlineMarkdown(
     source: String,
     du: DeepUpgradePalette,
-    citations: List<SearchCitation> = emptyList()
+    citations: List<SearchCitation> = emptyList(),
+    depth: Int = 0
 ): AnnotatedString = buildAnnotatedString {
+    appendInlineMarkdown(this, source, du, citations, depth)
+}
+
+private fun appendInlineMarkdown(
+    builder: AnnotatedString.Builder,
+    source: String,
+    du: DeepUpgradePalette,
+    citations: List<SearchCitation>,
+    depth: Int
+): Unit = with(builder) {
     var i = 0
     val len = source.length
+    val canRecurse = depth < 4
     val linkStyles = TextLinkStyles(
         style = SpanStyle(color = du.textPrimary, textDecoration = TextDecoration.Underline)
     )
@@ -382,7 +557,8 @@ private fun parseInlineMarkdown(
             val end = source.indexOf("***", i + 3)
             if (end > i + 3) {
                 pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic, color = du.textPrimary))
-                append(source.substring(i + 3, end))
+                val inner = source.substring(i + 3, end)
+                if (canRecurse) appendInlineMarkdown(this, inner, du, citations, depth + 1) else append(inner)
                 pop()
                 i = end + 3
                 continue
@@ -394,7 +570,8 @@ private fun parseInlineMarkdown(
             val end = source.indexOf("**", i + 2)
             if (end > i + 2) {
                 pushStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = du.textPrimary))
-                append(source.substring(i + 2, end))
+                val inner = source.substring(i + 2, end)
+                if (canRecurse) appendInlineMarkdown(this, inner, du, citations, depth + 1) else append(inner)
                 pop()
                 i = end + 2
                 continue
@@ -406,7 +583,8 @@ private fun parseInlineMarkdown(
             val end = source.indexOf("~~", i + 2)
             if (end > i + 2) {
                 pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = du.textMuted))
-                append(source.substring(i + 2, end))
+                val inner = source.substring(i + 2, end)
+                if (canRecurse) appendInlineMarkdown(this, inner, du, citations, depth + 1) else append(inner)
                 pop()
                 i = end + 2
                 continue
@@ -418,7 +596,8 @@ private fun parseInlineMarkdown(
             val end = source.indexOf('*', i + 1)
             if (end > i + 1 && !source[end - 1].isWhitespace()) {
                 pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-                append(source.substring(i + 1, end))
+                val inner = source.substring(i + 1, end)
+                if (canRecurse) appendInlineMarkdown(this, inner, du, citations, depth + 1) else append(inner)
                 pop()
                 i = end + 1
                 continue
@@ -426,6 +605,29 @@ private fun parseInlineMarkdown(
         }
 
         // Search citation badge: [reference:0] / [citation:1]
+        if (source[i] == '!' && i + 1 < len && source[i + 1] == '[') {
+            val closeBracket = source.indexOf(']', i + 2)
+            if (closeBracket > i + 1 && closeBracket + 1 < len && source[closeBracket + 1] == '(') {
+                val closeParen = source.indexOf(')', closeBracket + 2)
+                if (closeParen > closeBracket + 2) {
+                    val label = source.substring(i + 2, closeBracket)
+                    val url = source.substring(closeBracket + 2, closeParen).trim()
+                    if (isAlpineFilePath(url)) {
+                        pushStyle(
+                            SpanStyle(
+                                color = du.textPrimary,
+                                textDecoration = TextDecoration.Underline
+                            )
+                        )
+                        append(label.ifBlank { url.substringAfterLast('/') })
+                        pop()
+                        i = closeParen + 1
+                        continue
+                    }
+                }
+            }
+        }
+
         if (source[i] == '[') {
             val citeMatch = CITATION_TAG_RE.find(source.substring(i, minOf(len, i + 24)))
             if (citeMatch != null) {
@@ -613,7 +815,7 @@ private fun splitTableRow(line: String): List<String> =
 
 private data class MdFileLink(val label: String, val path: String)
 
-private val MD_FILE_LINK_RE = Regex("\\[([^\\]]*)]\\(([^)\\s]+)\\)")
+private val MD_FILE_LINK_RE = Regex("!?\\[([^\\]]*)]\\(([^)\\s]+)\\)")
 
 private fun extractAlpineFileLinks(source: String): List<MdFileLink> =
     MD_FILE_LINK_RE.findAll(source)

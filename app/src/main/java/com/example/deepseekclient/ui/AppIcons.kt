@@ -713,6 +713,49 @@ object AppIcons {
         }
     }
 
+    val PhoneOff: ImageVector by lazy {
+        stroke16("PhoneOff", strokeWidth = 1.45f) {
+            // Down-facing handset (classic hang-up silhouette) strictly inside 1.8..14.2
+            moveTo(2.0f, 9.8f)
+            curveTo(2.0f, 8.6f, 4.7f, 6.4f, 8.0f, 6.4f)
+            curveTo(11.3f, 6.4f, 14.0f, 8.6f, 14.0f, 9.8f)
+            lineTo(14.0f, 10.9f)
+            curveTo(14.0f, 11.4f, 13.5f, 11.8f, 13.0f, 11.7f)
+            lineTo(10.8f, 11.2f)
+            curveTo(10.4f, 11.1f, 10.1f, 10.7f, 10.1f, 10.3f)
+            lineTo(10.1f, 9.4f)
+            curveTo(8.7f, 8.8f, 7.3f, 8.8f, 5.9f, 9.4f)
+            lineTo(5.9f, 10.3f)
+            curveTo(5.9f, 10.7f, 5.6f, 11.1f, 5.2f, 11.2f)
+            lineTo(3.0f, 11.7f)
+            curveTo(2.5f, 11.8f, 2.0f, 11.4f, 2.0f, 10.9f)
+            close()
+        }
+    }
+
+    val Captions: ImageVector by lazy {
+        stroke16("Captions", strokeWidth = 1.35f) {
+            moveTo(3.4f, 3.4f)
+            horizontalLineTo(12.6f)
+            curveTo(13.4f, 3.4f, 14.0f, 4.0f, 14.0f, 4.8f)
+            verticalLineTo(11.2f)
+            curveTo(14.0f, 12.0f, 13.4f, 12.6f, 12.6f, 12.6f)
+            horizontalLineTo(3.4f)
+            curveTo(2.6f, 12.6f, 2.0f, 12.0f, 2.0f, 11.2f)
+            verticalLineTo(4.8f)
+            curveTo(2.0f, 4.0f, 2.6f, 3.4f, 3.4f, 3.4f)
+            close()
+            moveTo(4.4f, 7.4f)
+            horizontalLineTo(8.0f)
+            moveTo(9.8f, 7.4f)
+            horizontalLineTo(11.6f)
+            moveTo(4.4f, 10.0f)
+            horizontalLineTo(6.4f)
+            moveTo(8.2f, 10.0f)
+            horizontalLineTo(11.6f)
+        }
+    }
+
     private fun stroke16(
         name: String,
         strokeWidth: Float = 1.5f,

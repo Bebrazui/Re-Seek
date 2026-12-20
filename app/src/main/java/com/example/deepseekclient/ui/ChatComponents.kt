@@ -63,6 +63,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -143,6 +144,7 @@ import com.example.deepseekclient.data.ChatSession
 import com.example.deepseekclient.data.MemoryFact
 import com.example.deepseekclient.data.MemoryFactPolicy
 import com.example.deepseekclient.data.ReasoningLevels
+import com.example.deepseekclient.data.ResearchLevels
 import com.example.deepseekclient.data.ServerChatStatus
 import com.example.deepseekclient.data.TokenDayStats
 import com.example.deepseekclient.data.TokenEconomy
@@ -223,6 +225,8 @@ fun ChatDrawerContent(
     activeWorkspaceId: String? = null,
     sessionWorkspaceMap: Map<String, String> = emptyMap(),
     onOpenWorkspaces: () -> Unit = {},
+    skillsCount: Int = 0,
+    onOpenSkills: () -> Unit = {},
     searchMatches: Map<String, ChatMessageSearchMatch> = emptyMap(),
     indexingSearch: Boolean = false,
     onSearchQueryChanged: (String) -> Unit = {},
@@ -282,6 +286,28 @@ fun ChatDrawerContent(
                 val msgHits = searchMatches[item.id]?.matchCount ?: 0
                 (if (titleHit) 10_000 else 0) + msgHits
             }
+    }
+
+    val sessionsListState = rememberLazyListState()
+    val topSessionId = filtered.firstOrNull()?.id
+    var previousTopSessionId by remember { mutableStateOf(topSessionId) }
+    LaunchedEffect(topSessionId, q, activeWorkspaceId) {
+        val prevTop = previousTopSessionId
+        previousTopSessionId = topSessionId
+        val visibleTopKey = sessionsListState.layoutInfo.visibleItemsInfo.firstOrNull()?.key
+        val prependedAboveTop = prevTop != null &&
+            topSessionId != null &&
+            topSessionId != prevTop &&
+            (sessionsListState.firstVisibleItemIndex == 0 || visibleTopKey == prevTop)
+        if (prependedAboveTop) {
+            // Reset LazyColumn's key-based scroll anchor so newly prepended chats stay visible at index 0.
+            sessionsListState.scrollToItem(0)
+        }
+    }
+    LaunchedEffect(q, activeWorkspaceId) {
+        if (sessionsListState.firstVisibleItemIndex > 0 || sessionsListState.firstVisibleItemScrollOffset > 0) {
+            sessionsListState.scrollToItem(0)
+        }
     }
 
     ModalDrawerSheet(
@@ -514,6 +540,75 @@ fun ChatDrawerContent(
                 }
             }
 
+            Spacer(Modifier.height(6.dp))
+
+            Surface(
+                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                color = if (skillsCount > 0) du.accentSoft else du.bgSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                    .clickable(onClick = onOpenSkills)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
+                            .background(if (skillsCount > 0) du.bgSurface else du.bgSurfaceSub),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Code,
+                            contentDescription = null,
+                            tint = du.textPrimary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = tr("Скиллы", "Skills"),
+                            color = du.textPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = tr("Каталог инструкций", "Instruction catalog"),
+                            color = du.textMuted,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (skillsCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(du.bgSurfaceSub)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = skillsCount.toString(),
+                                color = du.textBody,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = AppIcons.ExpandMore,
+                        contentDescription = null,
+                        tint = du.textMuted,
+                        modifier = Modifier.size(16.dp).rotate(-90f)
+                    )
+                }
+            }
+
             Spacer(Modifier.height(10.dp))
 
             AnimatedVisibility(
@@ -547,6 +642,7 @@ fun ChatDrawerContent(
             }
 
             LazyColumn(
+                state = sessionsListState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
@@ -979,6 +1075,8 @@ fun DeepUpgradeComposer(
     onToggleThinking: () -> Unit,
     reasoningLevel: Int = ReasoningLevels.DEFAULT_LEVEL,
     onReasoningLevelChange: (Int) -> Unit = {},
+    researchLevel: Int = ResearchLevels.MIN_LEVEL,
+    onResearchLevelChange: (Int) -> Unit = {},
     searchEnabled: Boolean,
     onToggleSearch: () -> Unit,
     agentEnabled: Boolean,
@@ -993,6 +1091,7 @@ fun DeepUpgradeComposer(
     var focused by remember { mutableStateOf(false) }
     var placeholderIdx by remember { mutableIntStateOf(0) }
     var showReasoningSlider by remember { mutableStateOf(false) }
+    var showResearchSlider by remember { mutableStateOf(false) }
 
     val placeholders = rotatingComposerPrompts()
     LaunchedEffect(prompt.isEmpty(), placeholders.size) {
@@ -1136,7 +1235,7 @@ fun DeepUpgradeComposer(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
                         shape = CircleShape,
@@ -1161,7 +1260,7 @@ fun DeepUpgradeComposer(
                             .weight(1f)
                             .horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         ComposerModePill(
                             label = tr("Агент", "Agent"),
@@ -1191,7 +1290,19 @@ fun DeepUpgradeComposer(
                             label = tr("Поиск", "Search"),
                             icon = AppIcons.Globe,
                             active = searchEnabled,
-                            onClick = onToggleSearch
+                            onClick = onToggleSearch,
+                            onLongClick = { showResearchSlider = true },
+                            badge = if (ResearchLevels.isActive(researchLevel)) {
+                                "R${ResearchLevels.clamp(researchLevel)}"
+                            } else {
+                                null
+                            },
+                            indicator = ResearchLevels.isActive(researchLevel),
+                            accentProgress = if (ResearchLevels.isActive(researchLevel)) {
+                                ResearchLevels.progress(researchLevel)
+                            } else {
+                                0f
+                            }
                         )
                         if (streaming && streamStageLabel.isNotBlank()) {
                             Text(
@@ -1262,6 +1373,21 @@ fun DeepUpgradeComposer(
                     level = reasoningLevel,
                     onLevelChange = { level ->
                         onReasoningLevelChange(level)
+                    }
+                )
+            }
+        }
+
+        if (showResearchSlider) {
+            Popup(
+                popupPositionProvider = ReasoningPopupPositionProvider,
+                onDismissRequest = { showResearchSlider = false },
+                properties = PopupProperties(focusable = true)
+            ) {
+                ResearchSliderPanel(
+                    level = researchLevel,
+                    onLevelChange = { level ->
+                        onResearchLevelChange(level)
                     }
                 )
             }
@@ -1752,6 +1878,234 @@ private fun ReasoningSliderPanel(
     }
 }
 
+@Composable
+private fun ResearchSliderPanel(
+    level: Int,
+    onLevelChange: (Int) -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    val clampedLevel = ResearchLevels.clamp(level)
+    val animatedLevel by animateFloatAsState(
+        targetValue = clampedLevel.toFloat(),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 560f),
+        label = "researchSliderLevel"
+    )
+    val progress = (animatedLevel / ResearchLevels.MAX_LEVEL.toFloat()).coerceIn(0f, 1f)
+    val maxLevel = ResearchLevels.MAX_LEVEL
+
+    val startColor = lerp(Color(0xFF27333F), Color(0xFF0C4A6E), progress)
+    val midColor = lerp(Color(0xFF3A4A5C), Color(0xFF0284C7), progress)
+    val endColor = lerp(Color(0xFF55687C), Color(0xFF38BDF8), progress)
+
+    val infinite = rememberInfiniteTransition(label = "researchParticles")
+    val phase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "researchPhase"
+    )
+
+    var appeared by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { appeared = true }
+    val enterScale by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0.94f,
+        animationSpec = tween(200, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)),
+        label = "researchEnterScale"
+    )
+    val enterAlpha by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0f,
+        animationSpec = tween(160),
+        label = "researchEnterAlpha"
+    )
+
+    val haptic = LocalHapticFeedback.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val thumbPadPx = with(density) { 12.5.dp.toPx() }
+    var trackWidthPx by remember { mutableIntStateOf(1) }
+
+    val currentLevel by rememberUpdatedState(clampedLevel)
+    val currentOnLevelChange by rememberUpdatedState(onLevelChange)
+
+    fun updateFromX(x: Float) {
+        val usable = (trackWidthPx - thumbPadPx * 2f).coerceAtLeast(1f)
+        val fraction = ((x - thumbPadPx) / usable).coerceIn(0f, 1f)
+        val next = (fraction * maxLevel).roundToInt()
+            .coerceIn(ResearchLevels.MIN_LEVEL, maxLevel)
+        if (next != currentLevel) {
+            currentOnLevelChange(next)
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .width(308.dp)
+            .graphicsLayer {
+                scaleX = enterScale
+                scaleY = enterScale
+                alpha = enterAlpha
+            },
+        shape = RoundedCornerShape(10.dp),
+        color = du.bgSurface,
+        border = BorderStroke(1.dp, du.borderDefault),
+        shadowElevation = 14.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = tr("Глубина исследования", "Research Depth"),
+                    color = du.textPrimary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                Text(
+                    text = tr(
+                        ResearchLevels.labelRu(clampedLevel),
+                        ResearchLevels.labelEn(clampedLevel)
+                    ),
+                    color = du.textPrimary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(31.dp)
+                    .onSizeChanged { trackWidthPx = it.width }
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset -> updateFromX(offset.x) }
+                    }
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset -> updateFromX(offset.x) },
+                            onHorizontalDrag = { change, _ -> updateFromX(change.position.x) }
+                        )
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val trackWidth = w
+                    val trackH = 22.dp.toPx()
+                    val trackTop = (h - trackH) / 2f
+                    val cy = h / 2f
+                    val trackCorner = CornerRadius(trackH / 2f, trackH / 2f)
+                    val thumbRadius = 12.5.dp.toPx()
+                    val thumbMin = thumbRadius + 1.dp.toPx()
+                    val thumbMax = (w - thumbRadius - 1.dp.toPx()).coerceAtLeast(thumbMin)
+                    val thumbX = thumbMin + (thumbMax - thumbMin) * progress
+                    val fillWidth = (thumbX + thumbRadius).coerceIn(trackH, trackWidth)
+
+                    drawRoundRect(
+                        color = du.bgCode,
+                        topLeft = Offset(0f, trackTop),
+                        size = Size(trackWidth, trackH),
+                        cornerRadius = trackCorner
+                    )
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0f to startColor,
+                                0.5f to midColor,
+                                1f to endColor
+                            ),
+                            startX = 0f,
+                            endX = w
+                        ),
+                        topLeft = Offset(0f, trackTop),
+                        size = Size(fillWidth, trackH),
+                        cornerRadius = trackCorner
+                    )
+
+                    for (i in ResearchLevels.MIN_LEVEL..maxLevel) {
+                        val divX = trackWidth * (i.toFloat() / maxLevel.toFloat())
+                        val divisionAlpha = if (i == clampedLevel) 0.42f else 0.2f
+                        drawLine(
+                            color = Color.White.copy(alpha = divisionAlpha),
+                            start = Offset(divX, cy - 3.5.dp.toPx()),
+                            end = Offset(divX, cy + 3.5.dp.toPx()),
+                            strokeWidth = 1.1.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+
+                    val particleStart = trackH * 0.58f
+                    val particleEnd = (thumbX - thumbRadius * 0.85f).coerceAtLeast(particleStart)
+                    if (particleEnd - particleStart > 2.dp.toPx()) {
+                        val particleCount = (2f + progress * 18f).roundToInt()
+                        val lane = (trackH * 0.5f - 5.5.dp.toPx()).coerceAtLeast(1f)
+                        val travel = particleEnd - particleStart
+                        repeat(particleCount) { i ->
+                            val f1 = ((i * 41 + 13) % 101) / 101f
+                            val f2 = ((i * 59 + 19) % 97) / 97f
+                            val f3 = ((i * 31 + 5) % 89) / 89f
+                            val cyclesPerPhase = 0.45f + progress * 1.8f + f3 * 0.35f
+                            val flow = (f1 + phase * cyclesPerPhase) % 1f
+                            val x = particleEnd - flow * travel
+                            val y = cy + (f2 * 2f - 1f) * lane
+                            val twinkle = 0.45f + 0.55f * (
+                                (sin(phase * (2f * PI.toFloat()) * (1.2f + f3) + i * 2.4f) + 1f) * 0.5f
+                                )
+                            val alpha = ((0.3f + 0.62f * progress) * twinkle).coerceIn(0f, 1f)
+                            val radius = (0.52f + f3 * 0.55f + progress * 0.14f).dp.toPx()
+                            if (i % 4 == 0 && progress > 0.2f) {
+                                drawCircle(
+                                    color = Color.White.copy(alpha = alpha * 0.16f),
+                                    radius = radius * 2.4f,
+                                    center = Offset(x, y)
+                                )
+                            }
+                            drawCircle(
+                                color = Color.White.copy(alpha = alpha),
+                                radius = radius,
+                                center = Offset(x, y)
+                            )
+                        }
+                    }
+
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.24f),
+                        radius = thumbRadius + 0.6.dp.toPx(),
+                        center = Offset(thumbX, cy + 1.dp.toPx())
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = thumbRadius,
+                        center = Offset(thumbX, cy)
+                    )
+                }
+            }
+
+            Text(
+                text = tr(
+                    ResearchLevels.descriptionRu(clampedLevel),
+                    ResearchLevels.descriptionEn(clampedLevel)
+                ),
+                color = du.textMuted,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ComposerModePill(
@@ -1791,7 +2145,7 @@ private fun ComposerModePill(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (active) 12.dp else 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = if (active) 9.dp else 8.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box {
@@ -1799,7 +2153,7 @@ private fun ComposerModePill(
                     imageVector = icon,
                     contentDescription = label,
                     tint = if (active) accentColor else du.textMuted,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 if (indicator && !active) {
                     Box(
@@ -1824,7 +2178,7 @@ private fun ComposerModePill(
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(start = 5.dp)
+                        modifier = Modifier.padding(start = 4.dp)
                     )
                     if (badge != null) {
                         Text(
@@ -1833,7 +2187,7 @@ private fun ComposerModePill(
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(start = 4.dp)
+                            modifier = Modifier.padding(start = 3.dp)
                         )
                     }
                 }
@@ -2147,6 +2501,17 @@ fun DeepUpgradeSettingsScreen(
     loadingServerStatus: Boolean = false,
     serverStatusError: String? = null,
     onRefreshServerStatus: () -> Unit = {},
+    liveReactionsEnabled: Boolean = false,
+    liveReactionsPreparing: Boolean = false,
+    liveReactionsDone: Int = 0,
+    liveReactionsTotal: Int = 0,
+    liveReactionsReadyCount: Int = 0,
+    liveReactionsCurrentLabel: String = "",
+    liveReactionsError: String? = null,
+    onToggleLiveReactions: (Boolean) -> Unit = {},
+    onRefreshLiveReactions: () -> Unit = {},
+    onCancelLiveReactions: () -> Unit = {},
+    onClearLiveReactions: () -> Unit = {},
     onSave: (
         autoApprove: Boolean,
         timeoutSec: Int,
@@ -2322,7 +2687,26 @@ fun DeepUpgradeSettingsScreen(
                         hasUserMemory = memoryDraft.isNotBlank(),
                         photoMode = photoModeDraft,
                         fileMode = fileModeDraft,
+                        liveReactionsEnabled = liveReactionsEnabled,
+                        liveReactionsPreparing = liveReactionsPreparing,
+                        liveReactionsReadyCount = liveReactionsReadyCount,
+                        liveReactionsTotalCount = liveReactionsTotal,
+                        liveReactionsDone = liveReactionsDone,
                         onSelect = { selectedSection = it }
+                    )
+                } else if (section == SettingsSection.LIVE) {
+                    LiveReactionsSettingsContent(
+                        enabled = liveReactionsEnabled,
+                        preparing = liveReactionsPreparing,
+                        done = liveReactionsDone,
+                        total = liveReactionsTotal,
+                        readyCount = liveReactionsReadyCount,
+                        currentLabel = liveReactionsCurrentLabel,
+                        error = liveReactionsError,
+                        onToggle = onToggleLiveReactions,
+                        onRefresh = onRefreshLiveReactions,
+                        onCancel = onCancelLiveReactions,
+                        onClear = onClearLiveReactions
                     )
                 } else if (section == SettingsSection.GENERAL) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3295,6 +3679,208 @@ private fun SettingsLimitField(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun LiveReactionsSettingsContent(
+    enabled: Boolean,
+    preparing: Boolean,
+    done: Int,
+    total: Int,
+    readyCount: Int,
+    currentLabel: String,
+    error: String?,
+    onToggle: (Boolean) -> Unit,
+    onRefresh: () -> Unit,
+    onCancel: () -> Unit,
+    onClear: () -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
+    val progress = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+            color = du.bgSurface,
+            border = BorderStroke(1.dp, du.borderSubtle)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = tr("Быстрые реакции", "Quick reactions"),
+                        color = du.textPrimary,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = tr("бета", "beta"),
+                        color = du.textMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier
+                            .background(du.bgCode, RoundedCornerShape(ThemeTokens.RadiusSm))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+
+                SettingsSwitchRow(
+                    title = tr("Мгновенные ответы и поддакивания", "Instant replies and backchannels"),
+                    subtitle = tr(
+                        "При включении создаёт один временный чат, озвучивает короткие фразы через DeepSeek TTS, сохраняет локально и удаляет временный чат.",
+                        "When enabled, creates one temporary chat, synthesizes short phrases via DeepSeek TTS into local cache, and deletes the temporary chat."
+                    ),
+                    checked = enabled,
+                    onCheckedChange = onToggle
+                )
+
+                HorizontalDivider(color = du.borderSubtle)
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (preparing) {
+                                tr("Подготовка кэша", "Preparing cache")
+                            } else {
+                                tr("Локальный кэш", "Local cache")
+                            },
+                            color = du.textMuted,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        Text(
+                            text = if (preparing) "$done/$total" else "$readyCount/$total",
+                            color = du.textPrimary,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    if (preparing) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(ThemeTokens.RadiusPill)),
+                            color = du.textPrimary,
+                            trackColor = du.bgCode
+                        )
+                        if (currentLabel.isNotBlank()) {
+                            Text(
+                                text = currentLabel,
+                                color = du.textDim,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (!error.isNullOrBlank()) {
+                        Text(
+                            text = error,
+                            color = du.accentDanger,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (preparing) {
+                        OutlinedButton(
+                            onClick = onCancel,
+                            shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                            border = BorderStroke(1.dp, du.borderDefault),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = tr("Отменить", "Cancel"),
+                                color = du.textPrimary,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onRefresh,
+                            shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                            border = BorderStroke(1.dp, du.borderDefault),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = tr("Обновить кэш", "Refresh cache"),
+                                color = du.textPrimary,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onClear,
+                        enabled = readyCount > 0 || preparing,
+                        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+                        border = BorderStroke(1.dp, du.borderSubtle),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = tr("Очистить кэш", "Clear cache"),
+                            color = if (readyCount > 0 || preparing) du.textMuted else du.textDim,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+            color = du.bgSurface,
+            border = BorderStroke(1.dp, du.borderSubtle)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = tr("Что попадёт в кэш", "Cached phrases"),
+                    color = du.textPrimary,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = tr(
+                        "Поддакивания: «Угу.», «Ага.», «Мгм.», «Так-так.», «Да-да.» — проигрываются в короткой паузе во время длинной речи.",
+                        "Backchannels: «Угу.», «Ага.», «Мгм.», «Так-так.», «Да-да.» — played during brief pauses in long speech."
+                    ),
+                    color = du.textMuted,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Text(
+                    text = tr(
+                        "Мгновенные ответы: приветствие, «как дела», «что делаешь», «спасибо» — срабатывают сразу без ожидания сети. Если в фразе есть реальный вопрос или задача, запрос уйдёт в DeepSeek.",
+                        "Instant replies: greetings, \"how are you\", \"what are you doing\", \"thanks\" — played immediately without waiting for the network. Any actual task or question still goes to DeepSeek."
+                    ),
+                    color = du.textMuted,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
     }
 }
 

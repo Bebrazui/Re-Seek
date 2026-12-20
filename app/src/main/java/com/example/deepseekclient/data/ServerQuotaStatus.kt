@@ -36,7 +36,8 @@ data class ServerChatStatus(
     val generatedAtSec: Double? = null,
     val mute: ServerMuteStatus? = null,
     val quotas: List<ServerQuotaItem> = emptyList(),
-    val fetchedAtMs: Long = 0L
+    val fetchedAtMs: Long = 0L,
+    val callProbeSummary: String? = null
 ) {
     val exhaustedQuotas: List<ServerQuotaItem>
         get() = quotas.filter { it.isExhausted }

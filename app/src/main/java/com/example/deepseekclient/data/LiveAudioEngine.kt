@@ -7,6 +7,8 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +27,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class StreamingPcmAudioPlayer(
     private val sampleRate: Int = DeepSeekVoiceProtocol.TTS_PCM_SAMPLE_RATE,
+    private val volume: Float = 1.0f,
     private val onLevel: (Float) -> Unit = {}
 ) {
     private val channel = Channel<ByteArray>(Channel.UNLIMITED)
@@ -51,12 +54,12 @@ class StreamingPcmAudioPlayer(
                     AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT
                 ).coerceAtLeast(sampleRate / 2)
-                val trackBufSize = maxOf(minBuf * 4, sampleRate * 2) // >= 1с буфера
+                val trackBufSize = maxOf(minBuf * 2, (sampleRate / 5) * 2) // ~200мс буфера для быстрого barge-in
 
                 localTrack = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
@@ -75,6 +78,9 @@ class StreamingPcmAudioPlayer(
                     localTrack.release()
                     finishedDeferred.complete(Unit)
                     return@launch
+                }
+                if (volume != 1.0f) {
+                    runCatching { localTrack.setVolume(volume.coerceIn(0f, 1f)) }
                 }
                 track = localTrack
 
@@ -210,7 +216,7 @@ class LiveMicrophoneCapture {
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(sampleRate / 2)
 
-        val record = createAudioRecord(sampleRate, minBuf * 2)
+        val (record, chosenSource) = createAudioRecord(sampleRate, minBuf * 2)
             ?: error("Не удалось открыть микрофон")
 
         val aec = runCatching {
@@ -218,6 +224,19 @@ class LiveMicrophoneCapture {
                 AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true }
             } else null
         }.getOrNull()
+
+        val agc = runCatching {
+            if (AutomaticGainControl.isAvailable()) {
+                AutomaticGainControl.create(record.audioSessionId)?.apply { enabled = true }
+            } else null
+        }.getOrNull()
+
+        runCatching {
+            Log.i(
+                "LiveAudio",
+                "mic source=$chosenSource aec=${aec?.enabled == true} agc=${agc?.enabled == true} rate=$sampleRate"
+            )
+        }
 
         val frameBytes = (sampleRate / 25) * 2 // 40ms * 16000Hz * 2B = 1280 bytes
         val buffer = ByteArray(frameBytes)
@@ -239,6 +258,7 @@ class LiveMicrophoneCapture {
                 onFrame(slice, rms)
             }
         } finally {
+            runCatching { agc?.release() }
             runCatching { aec?.release() }
             runCatching {
                 record.stop()
@@ -248,12 +268,12 @@ class LiveMicrophoneCapture {
     }
 
     @SuppressLint("MissingPermission")
-    private fun createAudioRecord(sampleRate: Int, bufferSize: Int): AudioRecord? {
-        // VOICE_RECOGNITION настроен под дальний/нормальный голос для ASR, без телефонного урезания чувствительности.
+    private fun createAudioRecord(sampleRate: Int, bufferSize: Int): Pair<AudioRecord, Int>? {
+        // VOICE_RECOGNITION turns off hardware AGC/AEC on many Android OEMs (e.g. Vivo), making normal speech too quiet.
         for (source in listOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-            MediaRecorder.AudioSource.MIC
+            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION
         )) {
             val candidate = runCatching {
                 AudioRecord(
@@ -265,7 +285,7 @@ class LiveMicrophoneCapture {
                 )
             }.getOrNull()
             if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
-                return candidate
+                return candidate to source
             }
             candidate?.release()
         }

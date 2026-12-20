@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.deepseekclient.R
 import com.example.deepseekclient.data.ReasoningLevels
+import com.example.deepseekclient.data.ResearchLevels
 import com.example.deepseekclient.data.TokenEconomy
 
 object ThemeTokens {
@@ -270,11 +271,56 @@ class DeepSeekUiPrefs(context: Context) {
             .apply()
     }
 
+    fun researchLevel(): Int =
+        prefs.getInt(KEY_RESEARCH_LEVEL, ResearchLevels.MIN_LEVEL)
+            .coerceIn(ResearchLevels.MIN_LEVEL, ResearchLevels.MAX_LEVEL)
+
+    fun setResearchLevel(level: Int) {
+        prefs.edit()
+            .putInt(KEY_RESEARCH_LEVEL, ResearchLevels.clamp(level))
+            .apply()
+    }
+
     fun isAutoExpandThinking(): Boolean = prefs.getBoolean(KEY_AUTO_EXPAND_THINKING, true)
 
     fun setAutoExpandThinking(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTO_EXPAND_THINKING, enabled).apply()
     }
+
+    fun isLiveReactionsEnabled(): Boolean = prefs.getBoolean(KEY_LIVE_REACTIONS_ENABLED, false)
+
+    fun setLiveReactionsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LIVE_REACTIONS_ENABLED, enabled).apply()
+    }
+
+    fun savedSessionTokens(sessionId: String): Long {
+        if (sessionId.isBlank()) return 0L
+        return tokenPrefs.getLong(sessionId, 0L).coerceAtLeast(0L)
+    }
+
+    fun saveSessionTokens(sessionId: String, tokens: Long) {
+        if (sessionId.isBlank() || tokens <= 0L) return
+        val current = tokenPrefs.getLong(sessionId, 0L)
+        if (tokens <= current) return
+        val editor = tokenPrefs.edit().putLong(sessionId, tokens)
+        if (tokenPrefs.all.size > MAX_SAVED_SESSION_TOKENS) {
+            // Keep cache bounded without blocking UI.
+            val dropKeys = tokenPrefs.all.keys.take(tokenPrefs.all.size - MAX_SAVED_SESSION_TOKENS + 20)
+            dropKeys.forEach { if (it != sessionId) editor.remove(it) }
+        }
+        editor.apply()
+    }
+
+    fun removeSessionTokens(sessionId: String) {
+        if (sessionId.isBlank()) return
+        tokenPrefs.edit().remove(sessionId).apply()
+    }
+
+    fun clearSessionTokens() {
+        tokenPrefs.edit().clear().apply()
+    }
+
+    private val tokenPrefs = context.getSharedPreferences("deepseek_session_tokens", Context.MODE_PRIVATE)
 
     private companion object {
         const val KEY_DARK_THEME = "dark_theme"
@@ -295,7 +341,10 @@ class DeepSeekUiPrefs(context: Context) {
         const val KEY_TOKEN_LIMIT_MONTHLY = "token_limit_monthly"
         const val KEY_TOOL_RESULT_DELAY_MS = "tool_result_delay_ms"
         const val KEY_REASONING_LEVEL = "reasoning_level"
+        const val KEY_RESEARCH_LEVEL = "research_level"
         const val KEY_AUTO_EXPAND_THINKING = "auto_expand_thinking"
+        const val KEY_LIVE_REACTIONS_ENABLED = "live_reactions_enabled"
+        const val MAX_SAVED_SESSION_TOKENS = 250
     }
 }
 

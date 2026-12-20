@@ -125,6 +125,7 @@ fun ChatScreen(
     var settingsInitialSection by remember { mutableStateOf<SettingsSection?>(null) }
     var showConnectorsPage by remember { mutableStateOf(false) }
     var showWorkspacesPage by remember { mutableStateOf(false) }
+    var showSkillsPage by remember { mutableStateOf(false) }
     var showManualIdDialog by remember { mutableStateOf(false) }
     var showDeleteAllDialog by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
@@ -322,6 +323,7 @@ fun ChatScreen(
         !showSettingsDialog &&
         !showConnectorsPage &&
         !showWorkspacesPage &&
+        !showSkillsPage &&
         !viewModel.liveState.active &&
         !showMoreMenu &&
         !showManualIdDialog &&
@@ -348,6 +350,9 @@ fun ChatScreen(
     }
     BackHandler(enabled = showWorkspacesPage) {
         showWorkspacesPage = false
+    }
+    BackHandler(enabled = showSkillsPage) {
+        showSkillsPage = false
     }
     BackHandler(enabled = viewModel.liveState.active) {
         viewModel.stopLiveMode()
@@ -396,6 +401,12 @@ fun ChatScreen(
                 onOpenWorkspaces = {
                     scope.launch { drawerState.close() }
                     showWorkspacesPage = true
+                },
+                skillsCount = viewModel.enabledSkillIds.size,
+                onOpenSkills = {
+                    scope.launch { drawerState.close() }
+                    viewModel.refreshSkills()
+                    showSkillsPage = true
                 },
                 searchMatches = viewModel.searchMatches,
                 indexingSearch = viewModel.indexingSearch,
@@ -758,19 +769,45 @@ fun ChatScreen(
                                 color = du.bgSurface,
                                 border = BorderStroke(1.dp, du.accentDanger)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = msg,
-                                        color = du.accentDanger,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    TextButton(onClick = viewModel::dismissError) {
-                                        Text(tr("Скрыть", "Dismiss"), color = du.textBody)
+                                val canRetry = viewModel.canRetryLastAssistant()
+                                if (canRetry) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = msg,
+                                            color = du.accentDanger,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            TextButton(onClick = viewModel::retryLastAssistant) {
+                                                Text(tr("Повторить", "Retry"), color = du.textPrimary)
+                                            }
+                                            TextButton(onClick = viewModel::dismissError) {
+                                                Text(tr("Скрыть", "Dismiss"), color = du.textBody)
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = msg,
+                                            color = du.accentDanger,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(onClick = viewModel::dismissError) {
+                                            Text(tr("Скрыть", "Dismiss"), color = du.textBody)
+                                        }
                                     }
                                 }
                             }
@@ -822,7 +859,11 @@ fun ChatScreen(
                                             }
                                         },
                                         isSpeaking = message.messageId != null && message.messageId == viewModel.speakingMessageId,
-                                        onToggleSpeak = { viewModel.toggleSpeakMessage(index) }
+                                        onToggleSpeak = { viewModel.toggleSpeakMessage(index) },
+                                        uiActionsEnabled = !viewModel.streaming,
+                                        onUiBlockAction = { blockId, answer ->
+                                            viewModel.answerUiBlock(index, blockId, answer)
+                                        }
                                     )
                                 }
                                 item(key = "bottom_anchor") {
@@ -881,6 +922,17 @@ fun ChatScreen(
                 loadingServerStatus = viewModel.loadingServerStatus,
                 serverStatusError = viewModel.serverStatusError,
                 onRefreshServerStatus = { viewModel.refreshServerStatus(force = true) },
+                liveReactionsEnabled = viewModel.liveReactionsEnabled,
+                liveReactionsPreparing = viewModel.liveReactionsPreparing,
+                liveReactionsDone = viewModel.liveReactionsDone,
+                liveReactionsTotal = viewModel.liveReactionsTotal,
+                liveReactionsReadyCount = viewModel.liveReactionsReadyCount,
+                liveReactionsCurrentLabel = viewModel.liveReactionsCurrentLabel,
+                liveReactionsError = viewModel.liveReactionsError,
+                onToggleLiveReactions = viewModel::toggleLiveReactions,
+                onRefreshLiveReactions = { viewModel.prepareLiveReactions(force = true) },
+                onCancelLiveReactions = viewModel::cancelLiveReactionsPreparation,
+                onClearLiveReactions = viewModel::clearLiveReactionsCache,
                 onSave = { autoApprove, timeoutSec, language, memory, autoMemory, photoMode, fileMode, pickers, uiScale, appLang, economyEnabled, concise, limitsEnabled, limit5h, limitDaily, limitMonthly, toolDelayMs, autoExpandThinking ->
                     viewModel.saveSettings(
                         autoApprove = autoApprove,
@@ -962,6 +1014,25 @@ fun ChatScreen(
                     showWorkspaceModal = true
                 },
                 onDismiss = { showWorkspacesPage = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showSkillsPage,
+            enter = fadeIn(tween(200, easing = settingsEase)) +
+                slideInVertically(tween(240, easing = settingsEase)) { it / 12 },
+            exit = fadeOut(tween(160, easing = settingsEase)) +
+                slideOutVertically(tween(200, easing = settingsEase)) { it / 12 }
+        ) {
+            SkillsScreen(
+                skills = viewModel.skills,
+                enabledIds = viewModel.enabledSkillIds,
+                errorText = viewModel.skillsError,
+                onToggle = viewModel::setSkillEnabled,
+                onRefresh = viewModel::refreshSkills,
+                onAddSkill = viewModel::addCustomSkill,
+                onRemoveCustom = viewModel::removeCustomSkill,
+                onDismiss = { showSkillsPage = false }
             )
         }
 
@@ -1098,14 +1169,16 @@ private fun ChatComposerSlot(
         quotedText = viewModel.quotedText,
         onClearQuote = viewModel::clearQuotedText,
         thinkingEnabled = viewModel.thinkingEnabled,
-        onToggleThinking = { viewModel.thinkingEnabled = !viewModel.thinkingEnabled },
+        onToggleThinking = viewModel::toggleThinking,
         reasoningLevel = viewModel.reasoningLevel,
         onReasoningLevelChange = { level ->
             viewModel.changeReasoningLevel(level)
             if (!viewModel.thinkingEnabled) viewModel.thinkingEnabled = true
         },
+        researchLevel = viewModel.researchLevel,
+        onResearchLevelChange = viewModel::changeResearchLevel,
         searchEnabled = viewModel.searchEnabled,
-        onToggleSearch = { viewModel.searchEnabled = !viewModel.searchEnabled },
+        onToggleSearch = viewModel::toggleSearch,
         agentEnabled = viewModel.agentEnabled,
         onToggleAgent = viewModel::toggleAgentMode,
         streaming = viewModel.streaming,

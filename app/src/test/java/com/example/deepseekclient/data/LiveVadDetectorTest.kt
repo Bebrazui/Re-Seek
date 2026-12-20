@@ -88,7 +88,7 @@ class LiveVadDetectorTest {
         assertTrue(events.contains(LiveVadDetector.Event.SPEECH_STARTED))
 
         var ended = false
-        repeat(20) {
+        repeat(30) {
             val quiet = pcm40ms { (rng.nextDouble() - 0.5) * 0.006 }
             if (feedFrame(vad, quiet) == LiveVadDetector.Event.SPEECH_END) ended = true
         }
@@ -111,11 +111,27 @@ class LiveVadDetectorTest {
         assertTrue("Тихая речь должна запускать ASR", events.contains(LiveVadDetector.Event.SPEECH_STARTED))
 
         var ended = false
-        repeat(20) {
+        repeat(30) {
             val silence = pcm40ms { 0.0 }
             if (feedFrame(vad, silence) == LiveVadDetector.Event.SPEECH_END) ended = true
         }
         assertTrue("Короткая фраза должна завершаться SPEECH_END, а не SPEECH_ABORTED", ended)
+    }
+
+    @Test
+    fun detectsSoftSpeechEvenWithoutShouting() {
+        val vad = LiveVadDetector()
+        val events = mutableListOf<LiveVadDetector.Event>()
+
+        // Тихая речь с телефона на вытянутой руке (~0.011 амплитуда)
+        repeat(6) { chunk ->
+            val softVoice = pcm40ms { i ->
+                val t = (chunk * 640 + i) / 16000.0
+                0.010 * sin(2.0 * PI * 220.0 * t) + 0.006 * sin(2.0 * PI * 540.0 * t)
+            }
+            events += feedFrame(vad, softVoice)
+        }
+        assertTrue("Тихий голос должен срабатывать без крика", events.contains(LiveVadDetector.Event.SPEECH_STARTED))
     }
 
     @Test
@@ -143,14 +159,25 @@ class LiveVadDetectorTest {
             }
         }
         assertTrue(bargedIn)
+        assertTrue("Barge-in должен сохранять pre-roll первых ~200 мс речи", vad.takePreRoll().isNotEmpty())
 
         var ended = false
-        repeat(20) {
+        repeat(30) {
             val silence = pcm40ms { 0.0 }
             val ev = feedFrame(vad, silence, assistantSpeaking = false)
             assertFalse(ev == LiveVadDetector.Event.SPEECH_STARTED)
             if (ev == LiveVadDetector.Event.SPEECH_END) ended = true
         }
         assertTrue(ended)
+    }
+
+    @Test
+    fun adaptiveEndSilenceWaitsLongerForIncompleteThoughts() {
+        assertEquals(10, LiveVadDetector.adaptiveEndSilenceChunks("Привет"))
+        assertEquals(10, LiveVadDetector.adaptiveEndSilenceChunks("Как дела?"))
+        assertEquals(24, LiveVadDetector.adaptiveEndSilenceChunks("вот уже две недели"))
+        assertEquals(40, LiveVadDetector.adaptiveEndSilenceChunks("вот уже две недели я"))
+        assertEquals(40, LiveVadDetector.adaptiveEndSilenceChunks("я делаю тебя,"))
+        assertEquals(40, LiveVadDetector.adaptiveEndSilenceChunks("хочу чтобы ты..."))
     }
 }

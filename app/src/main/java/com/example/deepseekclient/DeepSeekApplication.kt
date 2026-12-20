@@ -7,9 +7,11 @@ import com.example.deepseekclient.data.AuthHumanVerificationProvider
 import com.example.deepseekclient.data.ChatProtocolAdapter
 import com.example.deepseekclient.data.ChatRepository
 import com.example.deepseekclient.data.ChatSearchIndexStore
+import com.example.deepseekclient.data.LocalChatCacheStore
 import com.example.deepseekclient.data.ClientHeaderContext
 import com.example.deepseekclient.data.DeepSeekAuthRepository
 import com.example.deepseekclient.data.DeepSeekAuthRequests
+import com.example.deepseekclient.data.DeepSeekCallRepository
 import com.example.deepseekclient.data.DeepSeekChatProofProvider
 import com.example.deepseekclient.data.DeepSeekGuestPowProvider
 import com.example.deepseekclient.data.DeepSeekHifClient
@@ -27,6 +29,7 @@ import com.example.deepseekclient.data.TokenStatsStore
 import com.example.deepseekclient.data.connectors.ConnectorRepository
 import com.example.deepseekclient.data.connectors.ConnectorRuntime
 import com.example.deepseekclient.data.connectors.ConnectorSecretStore
+import com.example.deepseekclient.data.skills.SkillRepository
 import com.example.deepseekclient.ui.DeepSeekUiPrefs
 import com.example.deepseekclient.ui.InteractiveHCaptchaCoordinator
 import com.example.deepseekclient.ui.InteractiveShumeiCaptchaCoordinator
@@ -88,6 +91,13 @@ class AppContainer(val app: Application) {
         headerContextProvider = headerContextProvider
     )
 
+    val callRepo = DeepSeekCallRepository(
+        transport = transport,
+        identity = shumeiStore,
+        proof = chatPow,
+        headerContextProvider = headerContextProvider
+    )
+
     val fileUploadRepo = FileUploadRepository(
         context = app,
         transport = transport,
@@ -99,10 +109,25 @@ class AppContainer(val app: Application) {
     val connectorRepo = ConnectorRepository(app)
     val connectorSecrets = ConnectorSecretStore(app)
     val connectorRuntime = ConnectorRuntime(app, connectorRepo, connectorSecrets)
+    val skillRepo = SkillRepository(app)
     val memoryWorkspaceStore = MemoryWorkspaceStore(app)
     val chatSearchIndex = ChatSearchIndexStore(app)
+    val localChatCache = LocalChatCacheStore(app)
     val tokenStatsStore = TokenStatsStore(app)
-    val toolExecutor = AgentToolExecutor(alpineRuntime, connectorRuntime, memoryWorkspaceStore)
+    val toolExecutor = AgentToolExecutor(
+        runtime = alpineRuntime,
+        connectors = connectorRuntime,
+        memoryStore = memoryWorkspaceStore,
+        fileUploadRepo = fileUploadRepo,
+        skillRepo = skillRepo,
+        connectorRepo = connectorRepo,
+        connectedConnectorIdsProvider = {
+            connectorRepo.cachedAll()
+                .filter { !it.auth.requiresToken || it.auth.type.isBlank() || connectorSecrets.has(it.id) }
+                .map { it.id }
+                .toSet()
+        }
+    )
 }
 
 class DeepSeekApplication : Application() {

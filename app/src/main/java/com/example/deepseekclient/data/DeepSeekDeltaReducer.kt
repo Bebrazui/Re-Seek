@@ -353,7 +353,8 @@ enum class ChatBlockType {
     THINK,
     SEARCH,
     TOOL,
-    RESPONSE
+    RESPONSE,
+    UI
 }
 
 data class SearchCitation(
@@ -366,7 +367,8 @@ data class SearchCitation(
 data class ChatStreamBlock(
     val type: ChatBlockType,
     val text: String,
-    val toolEvent: AgentToolEvent? = null
+    val toolEvent: AgentToolEvent? = null,
+    val uiBlock: ChatUiBlock? = null
 )
 
 data class DeepSeekChatSnapshot(

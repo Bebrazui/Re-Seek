@@ -8,6 +8,8 @@ import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
 import android.view.View
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -42,6 +44,8 @@ class ReSeekVoiceInteractionSession(
     private val appContext: Context
 ) : VoiceInteractionSession(appContext) {
     private val owner = SessionComposeOwner()
+    private val showNonce = mutableIntStateOf(0)
+    private val hostVisible = mutableStateOf(false)
 
     override fun onCreate() {
         super.onCreate()
@@ -62,6 +66,8 @@ class ReSeekVoiceInteractionSession(
                 CompositionLocalProvider(LocalIsEnglish provides isEnglish) {
                     DeepSeekTheme(darkTheme = isDark) {
                         AssistOverlayContent(
+                            replayKey = showNonce.intValue,
+                            hostVisible = hostVisible.value,
                             onOpenFullApp = { sessionId, widgetAction ->
                                 openMainApp(sessionId, widgetAction)
                                 hide()
@@ -77,9 +83,12 @@ class ReSeekVoiceInteractionSession(
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         owner.onResume()
+        showNonce.intValue++
+        hostVisible.value = true
     }
 
     override fun onHide() {
+        hostVisible.value = false
         super.onHide()
         owner.onPause()
     }

@@ -218,6 +218,18 @@ class ChatProtocolAdapter(
         .withClientHeaders(headers())
         .build()
 
+    fun buildCallConfigRequest(): Request = Request.Builder()
+        .url("${baseUrl.trimEnd('/')}/api/v0/call/config")
+        .get()
+        .withClientHeaders(headers())
+        .build()
+
+    fun buildClientSettingsRequest(): Request = Request.Builder()
+        .url("${baseUrl.trimEnd('/')}/api/v0/client/settings")
+        .get()
+        .withClientHeaders(headers())
+        .build()
+
     fun buildLogoutRequest(): Request = Request.Builder()
         .url("${baseUrl.trimEnd('/')}/api/v0/users/logout")
         .post(ByteArray(0).toRequestBody(null))

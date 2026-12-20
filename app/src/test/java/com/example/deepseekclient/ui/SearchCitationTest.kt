@@ -82,4 +82,19 @@ class SearchCitationTest {
             resolveEffectiveDisclosureState(null, null, autoExpand = false, active = true, autoState = BlockDisclosureState.Compact)
         )
     }
+
+    @Test
+    fun parsesCitationsInsideBoldAndItalicSpans() {
+        val citations = listOf(
+            SearchCitation(index = 1, title = "Reuters", url = "https://reuters.com", siteName = "Reuters"),
+            SearchCitation(index = 4, title = "The Info", url = "https://theinformation.com", siteName = "The Info")
+        )
+        val parsed = parseInlineMarkdown("**Данные [citation:1][citation:4]:**", DarkDeepUpgradePalette, citations)
+        assertEquals("Данные  1  4 :", parsed.text)
+        assertEquals(2, parsed.getLinkAnnotations(0, parsed.length).size)
+
+        val italic = parseInlineMarkdown("*см. [citation:1]*", DarkDeepUpgradePalette, citations)
+        assertEquals("см.  1 ", italic.text)
+        assertEquals(1, italic.getLinkAnnotations(0, italic.length).size)
+    }
 }

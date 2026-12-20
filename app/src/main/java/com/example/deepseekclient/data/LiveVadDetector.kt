@@ -13,7 +13,7 @@ class LiveVadDetector(
     private val preRollChunks: Int = 10, // 400ms пре-ролла, чтобы не терять первые согласные
     private val startConfirmChunks: Int = 2, // 2 * 40ms = 80ms устойчивой речи
     private val minValidSpeechChunks: Int = 4, // >= 160ms речи для отправки в LLM
-    private val endSilenceChunks: Int = 15, // 15 * 40ms = 600ms тишины конца фразы
+    private val endSilenceChunks: Int = 24, // базово ~960ms тишины; адаптивно 560..1600ms по тексту
     private val bargeInConfirmChunks: Int = 5 // ~200ms уверенной речи для перебивания
 ) {
     enum class Event { NONE, SPEECH_STARTED, SPEECH_END, SPEECH_ABORTED, BARGE_IN }
@@ -37,6 +37,8 @@ class LiveVadDetector(
 
     fun currentNoiseFloor(): Float = noiseFloor
 
+    fun currentSilenceFrames(): Int = silenceFrames
+
     fun reset(keepNoiseFloor: Boolean = true) {
         preRoll.clear()
         inSpeech = false
@@ -58,7 +60,12 @@ class LiveVadDetector(
      * Обновляет детектор очередным чанком при слушании пользователя (`assistantSpeaking == false`)
      * или во время ответа ассистента (`assistantSpeaking == true`).
      */
-    fun feed(pcm16Le: ByteArray, rmsNorm: Float, assistantSpeaking: Boolean): Event {
+    fun feed(
+        pcm16Le: ByteArray,
+        rmsNorm: Float,
+        assistantSpeaking: Boolean,
+        partialTranscript: String = ""
+    ): Event {
         val features = analyzePcm16Frame(pcm16Le)
         val speechEnergy = minOf(features.hpRmsNorm, rmsNorm.coerceAtLeast(features.hpRmsNorm))
 
@@ -71,11 +78,14 @@ class LiveVadDetector(
                 bargeInFrames = 0
             }
             wasAssistantSpeaking = true
+            // Keep pre-roll populated during assistant playback so barge-in keeps the first ~200ms.
+            preRoll.addLast(pcm16Le)
+            while (preRoll.size > preRollChunks) preRoll.removeFirst()
             if (inSpeech) {
                 if (speechEnergy >= MIN_SUSTAIN_THRESHOLD) totalSpeechFrames++
                 return Event.NONE
             }
-            val bargeThreshold = max(0.085f, noiseFloor * 3.5f).coerceAtMost(0.26f)
+            val bargeThreshold = max(MIN_BARGE_THRESHOLD, noiseFloor * 2.8f).coerceAtMost(0.14f)
             if (speechEnergy >= bargeThreshold && features.spectralVoiceLike) {
                 bargeInFrames++
                 if (bargeInFrames >= bargeInConfirmChunks) {
@@ -92,8 +102,8 @@ class LiveVadDetector(
         wasAssistantSpeaking = false
 
         bargeInFrames = 0
-        val startThreshold = max(MIN_START_THRESHOLD, noiseFloor * 2.4f).coerceAtMost(0.15f)
-        val sustainThreshold = max(MIN_SUSTAIN_THRESHOLD, noiseFloor * 1.6f).coerceAtMost(0.10f)
+        val startThreshold = max(MIN_START_THRESHOLD, noiseFloor * 2.0f).coerceAtMost(0.065f)
+        val sustainThreshold = max(MIN_SUSTAIN_THRESHOLD, noiseFloor * 1.4f).coerceAtMost(0.045f)
 
         if (!inSpeech) {
             preRoll.addLast(pcm16Le)
@@ -131,7 +141,12 @@ class LiveVadDetector(
             silenceFrames = 0
         } else {
             silenceFrames++
-            if (silenceFrames >= endSilenceChunks) {
+            val requiredSilence = if (partialTranscript.isBlank()) {
+                endSilenceChunks
+            } else {
+                adaptiveEndSilenceChunks(partialTranscript, baseChunks = endSilenceChunks)
+            }
+            if (silenceFrames >= requiredSilence) {
                 val valid = totalSpeechFrames >= minValidSpeechChunks
                 inSpeech = false
                 speechFrames = 0
@@ -145,12 +160,59 @@ class LiveVadDetector(
     }
 
     companion object {
-        private const val INITIAL_NOISE_FLOOR = 0.012f
-        private const val MIN_NOISE_FLOOR = 0.004f
-        private const val MAX_NOISE_FLOOR = 0.055f
-        private const val MIN_START_THRESHOLD = 0.028f
-        private const val MIN_SUSTAIN_THRESHOLD = 0.018f
+        private const val INITIAL_NOISE_FLOOR = 0.005f
+        private const val MIN_NOISE_FLOOR = 0.002f
+        private const val MAX_NOISE_FLOOR = 0.028f
+        private const val MIN_START_THRESHOLD = 0.014f
+        private const val MIN_SUSTAIN_THRESHOLD = 0.009f
+        private const val MIN_BARGE_THRESHOLD = 0.045f
         private const val HPF_ALPHA = 0.938f // ~165 Hz @ 16 kHz
+        private const val SHORT_COMPLETE_CHUNKS = 10 // 400ms for finished questions/commands
+        private const val HANGING_TAIL_CHUNKS = 40 // 1600ms when utterance clearly trails off
+        private val COMPLETE_SHORT_REPLIES = setOf(
+            "привет", "здравствуй", "да", "нет", "стоп", "хватит", "окей", "ок", "понял",
+            "спасибо", "дальше", "продолжай", "повтори", "подожди", "ладно", "хорошо", "ясно",
+            "hi", "hello", "yes", "no", "stop", "ok", "okay", "thanks", "continue", "repeat", "wait"
+        )
+        private val HANGING_TAIL_WORDS = setOf(
+            "и", "а", "но", "или", "либо", "что", "чтобы", "потому", "как", "когда", "если",
+            "хотя", "пока", "где", "куда", "откуда", "затем", "потом", "значит", "короче",
+            "вот", "уже", "еще", "ещё", "только", "даже", "не", "ни", "я", "ты", "мы", "вы",
+            "он", "она", "оно", "они", "мой", "моя", "моё", "твой", "наш", "в", "во", "на",
+            "с", "со", "к", "ко", "по", "за", "из", "изо", "о", "об", "от", "до", "для", "про",
+            "при", "без", "под", "над", "между", "около", "через", "у",
+            "and", "but", "or", "that", "which", "because", "when", "if", "while", "then",
+            "to", "of", "in", "on", "at", "for", "with", "from", "by", "about", "into",
+            "i", "you", "we", "they", "my", "your", "the", "a", "an", "not", "just", "already"
+        )
+
+        /** Adjusts trailing silence wait (in 40ms chunks) using partial ASR text cues. */
+        fun adaptiveEndSilenceChunks(transcript: String, baseChunks: Int = 24): Int {
+            val trimmed = transcript.trim()
+            if (trimmed.isEmpty()) return baseChunks
+            if (trimmed.endsWith("...") || trimmed.endsWith("…") ||
+                trimmed.endsWith(",") || trimmed.endsWith("—") ||
+                trimmed.endsWith("-") || trimmed.endsWith(":") || trimmed.endsWith(";")
+            ) {
+                return maxOf(baseChunks, HANGING_TAIL_CHUNKS)
+            }
+            val cleanedLower = trimmed.lowercase()
+                .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+                .trim()
+            val words = cleanedLower.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (words.isEmpty()) return baseChunks
+
+            if (trimmed.endsWith("?") || trimmed.endsWith("!")) {
+                return SHORT_COMPLETE_CHUNKS
+            }
+            if (words.size <= 2 && words.last() in COMPLETE_SHORT_REPLIES) {
+                return SHORT_COMPLETE_CHUNKS
+            }
+            if (words.last() in HANGING_TAIL_WORDS) {
+                return maxOf(baseChunks, HANGING_TAIL_CHUNKS)
+            }
+            return baseChunks
+        }
 
         fun analyzePcm16Frame(pcm16Le: ByteArray): FrameFeatures {
             val samples = pcm16Le.size / 2

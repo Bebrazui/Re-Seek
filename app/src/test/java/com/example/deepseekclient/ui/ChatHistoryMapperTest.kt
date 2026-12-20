@@ -184,6 +184,27 @@ class ChatHistoryMapperTest {
     }
 
     @Test
+    fun stripsCompactDirectiveHeadersFromUserTurn() {
+        val raw = listOf(
+            ChatHistoryMessage(
+                messageId = 20,
+                parentId = null,
+                role = "USER",
+                content = "[UI] Optional end block\n```ui\n{\"type\":\"choice\",\"title\":\"?\",\"options\":[\"A\",\"B\"]}\n```\n\n" +
+                    "[ENV] Alpine aarch64 ash/apk, cwd=/root\n\n" +
+                    "[MEM] <=20 lasting facts only\n\n[Запрос пользователя]\nпроверь файлы",
+                thinking = "",
+                searchSummary = "",
+                status = "FINISHED",
+                feedback = null
+            )
+        )
+        val mapped = ChatHistoryMapper.toUiMessages(raw)
+        assertEquals(1, mapped.size)
+        assertEquals("проверь файлы", mapped[0].text)
+    }
+
+    @Test
     fun mergesConsecutiveToolOnlyStepsIntoUnifiedTimelineWithSvgIcons() {
         val weatherSvg = "<svg viewBox=\"0 0 16 16\"><path d=\"M2 8h12\"/></svg>"
         val raw = listOf(

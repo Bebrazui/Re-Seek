@@ -21,11 +21,18 @@ import androidx.lifecycle.viewModelScope
 import com.example.deepseekclient.AppContainer
 import com.example.deepseekclient.data.AgentToolEvent
 import com.example.deepseekclient.data.AsrStreamSession
+import com.example.deepseekclient.data.CallStartResult
 import com.example.deepseekclient.data.ChatBlockType
+import com.example.deepseekclient.data.ChatHistoryParser
+import com.example.deepseekclient.data.ChatHistoryResult
+import com.example.deepseekclient.data.TrtcCallEngine
+import com.example.deepseekclient.data.TrtcCallEvent
 import com.example.deepseekclient.data.ChatLimitError
 import com.example.deepseekclient.data.ChatMessageSearchMatch
 import com.example.deepseekclient.data.ChatSession
 import com.example.deepseekclient.data.ChatStreamBlock
+import com.example.deepseekclient.data.ChatUiBlock
+import com.example.deepseekclient.data.ChatUiBlocks
 import com.example.deepseekclient.data.DeepSeekAccountState
 import com.example.deepseekclient.data.DeepSeekBizException
 import com.example.deepseekclient.data.DeepSeekChatEvent
@@ -35,11 +42,16 @@ import com.example.deepseekclient.data.DeepSeekVoiceProtocol
 import com.example.deepseekclient.data.HttpStatusException
 import com.example.deepseekclient.data.IndexedMessageSnippet
 import com.example.deepseekclient.data.LiveMicrophoneCapture
+import com.example.deepseekclient.data.LiveReactionBank
 import com.example.deepseekclient.data.LiveVadDetector
 import com.example.deepseekclient.data.MemoryFact
 import com.example.deepseekclient.data.MemoryWorkspaceSnapshot
 import com.example.deepseekclient.data.QuoteSupport
 import com.example.deepseekclient.data.ReasoningLevels
+import com.example.deepseekclient.data.ResearchLevels
+import com.example.deepseekclient.data.ResearchPromptDigest
+import com.example.deepseekclient.data.ResearchPrompts
+import com.example.deepseekclient.data.SearchCitation
 import com.example.deepseekclient.data.ServerChatStatus
 import com.example.deepseekclient.data.ServerLimitErrorKind
 import com.example.deepseekclient.data.ServerLimitErrorParser
@@ -47,10 +59,14 @@ import com.example.deepseekclient.data.StreamingPcmAudioPlayer
 import com.example.deepseekclient.data.TokenEconomy
 import com.example.deepseekclient.data.TokenStatsSnapshot
 import com.example.deepseekclient.data.TokenUsageStats
+import com.example.deepseekclient.data.UiBlockAnswer
+import com.example.deepseekclient.data.UiBlockKind
 import com.example.deepseekclient.data.Workspace
 import com.example.deepseekclient.data.connectors.ConnectorImportSupport
 import com.example.deepseekclient.data.connectors.ConnectorManifest
 import com.example.deepseekclient.data.connectors.PendingConnectorImport
+import com.example.deepseekclient.data.skills.SkillEntry
+import com.example.deepseekclient.data.skills.SkillRepository
 import com.example.deepseekclient.data.sanitizeWorkspaceDirName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -66,6 +82,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToLong
 
 enum class ToolApprovalDecision { ALLOW_ONCE, ALLOW_CHAT, DENY }
+
+private data class ResearchStepResult(
+    val text: String,
+    val thinking: String,
+    val citations: List<SearchCitation>
+)
 
 data class PendingToolApproval(
     val tool: String,
@@ -99,14 +121,22 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private val appContext: Application = container.app
     private val authRepo = container.authRepo
     private val chatRepo = container.chatRepo
+    private val callRepo = container.callRepo
+    private var trtcCallEngine: TrtcCallEngine? = null
+    private var activeTrtcSessionId: String? = null
+    private var trtcModeActive = false
+    private var liveCallJob: Job? = null
     private val fileUploadRepo = container.fileUploadRepo
     private val alpineRuntime = container.alpineRuntime
     private val toolExecutor = container.toolExecutor
     private val connectorRepo = container.connectorRepo
     private val connectorSecrets = container.connectorSecrets
+    private val skillRepo = container.skillRepo
     private val connectorRuntime = container.connectorRuntime
     private val memoryStore = container.memoryWorkspaceStore
     private val searchIndex = container.chatSearchIndex
+    private val localChatCache = container.localChatCache
+    private var syncChatsJob: Job? = null
     private val tokenStatsStore = container.tokenStatsStore
     private val voiceRepo = container.voiceRepo
 
@@ -138,6 +168,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     var connectorImportBusy by mutableStateOf(false)
         private set
     var connectorImportError by mutableStateOf<String?>(null)
+        private set
+
+    var skills by mutableStateOf<List<SkillEntry>>(emptyList())
+        private set
+    var enabledSkillIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var skillsError by mutableStateOf<String?>(null)
         private set
 
     var account by mutableStateOf<DeepSeekAccountState?>(authRepo.currentSession())
@@ -203,13 +240,18 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         private set
     var reasoningLevel by mutableIntStateOf(container.uiPrefs.reasoningLevel())
         private set
+    // Research requires both Search and Think (which default to off on launch), so never restore it armed alone.
+    var researchLevel by mutableIntStateOf(ResearchLevels.MIN_LEVEL)
+        private set
     var tokenStats by mutableStateOf(tokenStatsStore.snapshot())
         private set
     var agentDirectiveSent by mutableStateOf(false)
         private set
     private var connectorsDirectiveSent = false
+    private var skillsDirectiveSent = false
     private var contextHeaderSent = false
     private var lastSentReasoningLevel = -1
+    private var uiSpecSent = false
 
     var streaming by mutableStateOf(false)
         private set
@@ -260,6 +302,21 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         private set
     var liveState by mutableStateOf(LiveVoiceUiState())
         private set
+    private val liveReactionBank = LiveReactionBank(appContext)
+    var liveReactionsEnabled by mutableStateOf(container.uiPrefs.isLiveReactionsEnabled())
+        private set
+    var liveReactionsPreparing by mutableStateOf(false)
+        private set
+    var liveReactionsDone by mutableIntStateOf(0)
+        private set
+    var liveReactionsTotal by mutableIntStateOf(LiveReactionBank.CLIPS.size)
+        private set
+    var liveReactionsCurrentLabel by mutableStateOf("")
+        private set
+    var liveReactionsReadyCount by mutableIntStateOf(liveReactionBank.readyCount())
+        private set
+    var liveReactionsError by mutableStateOf<String?>(null)
+        private set
     var speakingMessageId by mutableStateOf<Int?>(null)
         private set
 
@@ -267,10 +324,26 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var speakJob: Job? = null
     private var liveMicJob: Job? = null
     private var liveTurnJob: Job? = null
+    private var liveReactionsJob: Job? = null
     private var activeAsrSession: AsrStreamSession? = null
     private var activeAudioPlayer: StreamingPcmAudioPlayer? = null
+    private var activeBackchannelPlayer: StreamingPcmAudioPlayer? = null
+    private var liveReactionVariantIndex = 0
+    private val backchannelPlaying = AtomicBoolean(false)
+    @Volatile
+    private var backchannelMuteUntilMs = 0L
     private var liveDirectiveSent = false
     private val liveTurnRunning = AtomicBoolean(false)
+    private val liveTurnGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    private val liveStateLock = Any()
+    @Volatile
+    private var ttsAutoUnsupported = false
+
+    private inline fun updateLiveState(transform: (LiveVoiceUiState) -> LiveVoiceUiState) {
+        synchronized(liveStateLock) {
+            liveState = transform(liveState)
+        }
+    }
     private var usageTickerJob: Job? = null
     private var activeResponseMessageId: Int? = null
     private var streamStartedAtMs: Long = 0L
@@ -293,17 +366,28 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     init {
         AppI18n.isEnglish = isEnglishUi
         refreshConnectors()
+        refreshSkills()
         viewModelScope.launch {
             runCatching { container.hifClient.refreshIfExpired() }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { liveReactionBank.mirrorExistingToMirror() }
         }
         viewModelScope.launch {
             container.shumeiStore.initializeOfficialSdk()
         }
         viewModelScope.launch {
+            if (sessionList.isEmpty()) {
+                val cached = withContext(Dispatchers.IO) { localChatCache.loadSessions() }
+                if (cached.isNotEmpty() && sessionList.isEmpty()) {
+                    sessionList.addAll(cached)
+                    sessionsLoadedOnce = true
+                }
+            }
             if (account?.authenticated != true && authRepo.resumePendingSessionIfNeeded()) {
                 account = authRepo.currentSession()
             }
-            if (account?.authenticated == true && !sessionsLoadedOnce) {
+            if (account?.authenticated == true) {
                 loadSessionsPage(append = false)
                 warmupChatPipeline()
             }
@@ -620,7 +704,74 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         container.uiPrefs.setReasoningLevel(clamped)
     }
 
-    private fun consumeReasoningDirective(): String {
+    fun changeResearchLevel(level: Int) {
+        val clamped = ResearchLevels.clamp(level)
+        if (ResearchLevels.isActive(clamped)) {
+            searchEnabled = true
+            thinkingEnabled = true
+        }
+        if (researchLevel == clamped) return
+        researchLevel = clamped
+        container.uiPrefs.setResearchLevel(clamped)
+    }
+
+    fun toggleSearch() {
+        val next = !searchEnabled
+        searchEnabled = next
+        if (!next && ResearchLevels.isActive(researchLevel)) {
+            researchLevel = ResearchLevels.MIN_LEVEL
+            container.uiPrefs.setResearchLevel(ResearchLevels.MIN_LEVEL)
+        }
+    }
+
+    fun toggleThinking() {
+        val next = !thinkingEnabled
+        thinkingEnabled = next
+        if (!next && ResearchLevels.isActive(researchLevel)) {
+            researchLevel = ResearchLevels.MIN_LEVEL
+            container.uiPrefs.setResearchLevel(ResearchLevels.MIN_LEVEL)
+        }
+    }
+
+    /** Applies a validated action from a compact UI card. Cancel only resolves the card. */
+    fun answerUiBlock(messageIndex: Int, blockId: String, answer: UiBlockAnswer) {
+        if (streaming) return
+        val message = messages.getOrNull(messageIndex) ?: return
+        if (message.fromUser) return
+        val block = message.uiBlocks.firstOrNull { it.id == blockId } ?: return
+        if (block.resolved) return
+        val promptText = ChatUiBlocks.promptFor(block, answer)
+        val resolvedLabel = when {
+            promptText != null -> promptText.take(80)
+            answer is UiBlockAnswer.Confirm && !answer.accepted ->
+                block.cancelLabel.ifBlank { AppI18n.s("Отменено", "Cancelled") }
+            else -> AppI18n.s("Отменено", "Cancelled")
+        }
+        val updatedBlocks = message.uiBlocks.map { existing ->
+            if (existing.id == blockId) existing.copy(resolved = true, resolvedLabel = resolvedLabel) else existing
+        }
+        val updatedStreamBlocks = message.blocks.map { streamBlock ->
+            val card = streamBlock.uiBlock
+            if (streamBlock.type == ChatBlockType.UI && card?.id == blockId) {
+                streamBlock.copy(uiBlock = card.copy(resolved = true, resolvedLabel = resolvedLabel))
+            } else {
+                streamBlock
+            }
+        }
+        messages[messageIndex] = message.copy(uiBlocks = updatedBlocks, blocks = updatedStreamBlocks)
+        if (promptText != null) {
+            prompt = ""
+            quotedText = null
+            prompt = promptText
+            sendPrompt()
+        }
+    }
+
+    private fun consumeReasoningDirective(enabled: Boolean = thinkingEnabled): String {
+        if (!enabled) {
+            lastSentReasoningLevel = -1
+            return ""
+        }
         val level = ReasoningLevels.clamp(reasoningLevel)
         if (level == lastSentReasoningLevel) return ""
         val hadPrevious = lastSentReasoningLevel >= 0
@@ -1065,6 +1216,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun logout() {
+        syncChatsJob?.cancel()
         cleanupTemporarySession()
         temporaryChatMode = false
         quotedText = null
@@ -1074,6 +1226,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         clearPrefetchedSession()
         viewModelScope.launch {
             runCatching { authRepo.logout() }
+            withContext(Dispatchers.IO) { localChatCache.clearAll() }
+            container.uiPrefs.clearSessionTokens()
             messages.clear()
             sessionList.clear()
             session = null
@@ -1085,9 +1239,56 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun hasAllFilesPermission(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 
+    fun refreshSkills() {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) { skillRepo.loadAll() }
+            skills = loaded
+            enabledSkillIds = skillRepo.enabledIds()
+        }
+    }
+
+    fun setSkillEnabled(id: String, enabled: Boolean) {
+        skillRepo.setEnabled(id, enabled)
+        enabledSkillIds = skillRepo.enabledIds()
+        skillsDirectiveSent = false
+    }
+
+    fun addCustomSkill(id: String, name: String, description: String, body: String) {
+        skillsError = null
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    skillRepo.installCustomSkill(id, name, description, body)
+                }
+            }.onSuccess {
+                skills = withContext(Dispatchers.IO) { skillRepo.loadAll() }
+                enabledSkillIds = skillRepo.enabledIds()
+                skillsDirectiveSent = false
+            }.onFailure { err ->
+                skillsError = err.message ?: AppI18n.s("Не удалось сохранить скилл", "Failed to save skill")
+            }
+        }
+    }
+
+    fun removeCustomSkill(id: String) {
+        skillsError = null
+        viewModelScope.launch {
+            val removed = withContext(Dispatchers.IO) { skillRepo.removeCustomSkill(id) }
+            if (removed) {
+                skills = withContext(Dispatchers.IO) { skillRepo.loadAll() }
+                enabledSkillIds = skillRepo.enabledIds()
+                skillsDirectiveSent = false
+            }
+        }
+    }
+
     fun toggleAgentMode() {
         val next = !agentEnabled
         agentEnabled = next
+        if (next && ResearchLevels.isActive(researchLevel)) {
+            researchLevel = ResearchLevels.MIN_LEVEL
+            container.uiPrefs.setResearchLevel(ResearchLevels.MIN_LEVEL)
+        }
         if (next && !alpineReady && !alpineBusy) {
             prepareAlpineEnvironment()
         }
@@ -1118,7 +1319,18 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun loadSessionsPage(append: Boolean) {
-        if (account?.authenticated != true) return
+        if (account?.authenticated != true) {
+            if (!append && sessionList.isEmpty()) {
+                viewModelScope.launch {
+                    val cached = withContext(Dispatchers.IO) { localChatCache.loadSessions() }
+                    if (cached.isNotEmpty() && sessionList.isEmpty()) {
+                        sessionList.addAll(cached)
+                        sessionsLoadedOnce = true
+                    }
+                }
+            }
+            return
+        }
         viewModelScope.launch {
             loadingSessions = true
             sessionsError = null
@@ -1141,12 +1353,94 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 sessionsHasMore = page.hasMore
                 sessionsLoadedOnce = true
+                val toPersist = sessionList.toList()
+                withContext(Dispatchers.IO) { localChatCache.saveSessions(toPersist) }
+                if (!append) {
+                    syncAllChatsInBackground()
+                }
             } catch (e: Exception) {
-                sessionsError = e.message ?: AppI18n.s("Не удалось получить список диалогов", "Failed to load chat list")
+                val cached = withContext(Dispatchers.IO) { localChatCache.loadSessions() }
+                if (!append && cached.isNotEmpty()) {
+                    sessionList.clear()
+                    sessionList.addAll(cached)
+                    sessionsLoadedOnce = true
+                    sessionsHasMore = false
+                    sessionsError = null
+                } else {
+                    sessionsError = e.message ?: AppI18n.s("Не удалось получить список диалогов", "Failed to load chat list")
+                }
             } finally {
                 loadingSessions = false
             }
         }
+    }
+
+    /** Downloads all sessions (up to 250) into `filesDir/chats` for offline reading and Alpine `/app_files/chats/`. */
+    private fun syncAllChatsInBackground() {
+        if (syncChatsJob?.isActive == true || account?.authenticated != true) return
+        syncChatsJob = viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val collected = LinkedHashMap<String, ChatSession>()
+                var cursorPinned: Boolean? = null
+                var cursorUpdatedAt: Double? = null
+                for (pageIdx in 0 until MAX_SYNC_PAGES) {
+                    val page = runCatching {
+                        chatRepo.fetchSessionPage(cursorPinned = cursorPinned, cursorUpdatedAt = cursorUpdatedAt)
+                    }.getOrNull() ?: break
+                    page.sessions.forEach { s ->
+                        if (s.id != temporarySessionId) collected[s.id] = s
+                    }
+                    if (!page.hasMore || page.sessions.isEmpty() || collected.size >= MAX_SYNC_SESSIONS) break
+                    val last = page.sessions.last()
+                    cursorPinned = last.pinned
+                    cursorUpdatedAt = last.updatedAt
+                }
+                val allSessions = collected.values.toList()
+                if (allSessions.isNotEmpty()) {
+                    localChatCache.saveSessions(allSessions)
+                }
+                val pending = allSessions
+                    .take(MAX_SYNC_SESSIONS)
+                    .filter { !localChatCache.hasFreshRaw(it) }
+                for (batch in pending.chunked(2)) {
+                    coroutineScope {
+                        batch.forEach { target ->
+                            launch {
+                                runCatching {
+                                    cacheRemoteChatHistory(target.id, fallbackSession = target)
+                                }
+                            }
+                        }
+                    }
+                    delay(120)
+                }
+            }
+        }
+    }
+
+    private suspend fun cacheRemoteChatHistory(
+        sessionId: String,
+        fallbackSession: ChatSession? = null
+    ): Pair<ChatHistoryResult, List<ChatMessage>> {
+        val raw = chatRepo.fetchHistoryRaw(sessionId)
+        val loaded = ChatHistoryParser.parse(raw)
+        val mapped = ChatHistoryMapper.toUiMessages(loaded.messages) { connectorRepo.iconSvgForTool(it) }
+        val effectiveSession = loaded.session.copy(
+            title = loaded.session.title ?: fallbackSession?.title,
+            pinned = loaded.session.pinned || (fallbackSession?.pinned == true),
+            updatedAt = loaded.session.updatedAt ?: fallbackSession?.updatedAt
+        )
+        if (effectiveSession.id != temporarySessionId) {
+            val snippets = mapped.mapNotNull { msg ->
+                val clean = msg.text.trim()
+                if (clean.isEmpty()) null else IndexedMessageSnippet(fromUser = msg.fromUser, text = clean)
+            }
+            withContext(Dispatchers.IO) {
+                localChatCache.saveRawHistory(effectiveSession, raw, snippets)
+            }
+            searchIndex.putMessages(effectiveSession.id, snippets)
+        }
+        return loaded.copy(session = effectiveSession) to mapped
     }
 
     fun deleteSession(item: ChatSession) {
@@ -1155,6 +1449,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 if (chatRepo.deleteSession(item.id)) {
                     sessionList.removeAll { it.id == item.id }
                     searchIndex.removeSession(item.id)
+                    withContext(Dispatchers.IO) { localChatCache.removeSession(item.id) }
+                    container.uiPrefs.removeSessionTokens(item.id)
                     syncMemorySnapshot(memoryStore.assignSessionToWorkspace(item.id, null))
                     if (activeSearchQuery.length >= 2) {
                         searchMatches = searchIndex.search(activeSearchQuery)
@@ -1168,12 +1464,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun deleteAllSessions() {
+        syncChatsJob?.cancel()
         clearPrefetchedSession()
         viewModelScope.launch {
             runCatching {
                 if (chatRepo.deleteAllSessions()) {
                     sessionList.clear()
                     searchIndex.clearAll()
+                    withContext(Dispatchers.IO) { localChatCache.clearAll() }
+                    container.uiPrefs.clearSessionTokens()
                     searchMatches = emptyMap()
                     sessionsHasMore = false
                     startNewChat()
@@ -1198,7 +1497,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         agentAutoApprove = autoApproveCommands
         agentDirectiveSent = false
         connectorsDirectiveSent = false
+        skillsDirectiveSent = false
         contextHeaderSent = false
+        uiSpecSent = false
         lastSentReasoningLevel = -1
         liveDirectiveSent = false
         resetTokenTracking()
@@ -1241,9 +1542,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         batch.forEach { target ->
                             launch {
                                 runCatching {
-                                    val loaded = chatRepo.fetchHistory(target.id)
-                                    val mapped = ChatHistoryMapper.toUiMessages(loaded.messages)
-                                    indexUiMessages(target.id, mapped)
+                                    cacheRemoteChatHistory(target.id, fallbackSession = target)
                                 }
                             }
                         }
@@ -1267,9 +1566,51 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             if (clean.isEmpty()) null else IndexedMessageSnippet(fromUser = msg.fromUser, text = clean)
         }
         searchIndex.putMessages(sessionId, snippets)
+        val activeSess = session?.takeIf { it.id == sessionId }
+            ?: sessionList.firstOrNull { it.id == sessionId }
+            ?: ChatSession(id = sessionId, title = null, currentMessageId = null, modelType = null, ttlSeconds = null)
+        viewModelScope.launch(Dispatchers.IO) {
+            localChatCache.saveUiSnapshot(activeSess, snippets)
+        }
         if (activeSearchQuery.length >= 2) {
             searchMatches = searchIndex.search(activeSearchQuery)
         }
+    }
+
+    private fun applyLoadedHistory(loaded: ChatHistoryResult, uiMessages: List<ChatMessage>, focusQuery: String) {
+        session = loaded.session
+        messages.clear()
+        messages.addAll(uiMessages)
+        val q = focusQuery.trim()
+        if (q.length >= 2) {
+            val tokens = q.split(Regex("\\s+")).filter { it.length >= 2 }
+            val hitIdx = uiMessages.indexOfFirst { m ->
+                m.text.contains(q, ignoreCase = true) ||
+                    (tokens.size > 1 && tokens.all { m.text.contains(it, ignoreCase = true) })
+            }
+            if (hitIdx >= 0) pendingScrollToMessageIndex = hitIdx
+        }
+        val lastStats = loaded.messages.lastOrNull {
+            it.tokenStats.accumulatedTokens > 0L ||
+                it.tokenStats.inputTokens > 0L ||
+                it.tokenStats.outputTokens > 0L ||
+                it.tokenStats.contextProgress != null
+        }?.tokenStats
+        if (lastStats != null) {
+            applyServerTokenStats(lastStats, generatedChars = 0)
+        }
+        val historyHasUiSpec = loaded.messages.any { msg ->
+            msg.role.equals("user", ignoreCase = true) &&
+                (msg.content.contains("[UI-БЛОКИ]") || msg.content.contains("[UI] Optional end block"))
+        }
+        if (historyHasUiSpec) uiSpecSent = true
+        val persisted = container.uiPrefs.savedSessionTokens(loaded.session.id)
+        val currentServerTotal = maxOf(exactAccumulatedTokens, exactInputTokens + exactOutputTokens)
+        if (persisted > currentServerTotal) {
+            exactAccumulatedTokens = persisted
+            hasTurnServerStats = true
+        }
+        updateUsageMetrics()
     }
 
     fun loadSessionHistory(sessionId: String, focusQuery: String = "") {
@@ -1284,7 +1625,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         resetTokenTracking()
         agentDirectiveSent = false
         connectorsDirectiveSent = false
+        skillsDirectiveSent = true
         contextHeaderSent = true
+        uiSpecSent = true
         lastSentReasoningLevel = -1
         liveDirectiveSent = false
         agentAutoApprove = autoApproveCommands
@@ -1296,34 +1639,33 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { chatRepo.prewarmProof() }
         viewModelScope.launch {
             errorText = null
+            // Show local cached copy immediately so chats open offline without waiting for network.
+            val cached = withContext(Dispatchers.IO) { localChatCache.loadHistory(id) }
+            val hasCached = cached != null
+            if (cached != null) {
+                val cachedUi = ChatHistoryMapper.toUiMessages(cached.messages) { connectorRepo.iconSvgForTool(it) }
+                applyLoadedHistory(cached, cachedUi, focusQuery)
+                if (activeSearchQuery.length >= 2) {
+                    searchMatches = searchIndex.search(activeSearchQuery)
+                }
+            }
+            if (account?.authenticated != true) {
+                if (!hasCached) errorText = AppI18n.s("Нет сети и локальной копии", "Offline and no local copy")
+                return@launch
+            }
             try {
-                val loaded = chatRepo.fetchHistory(id)
-                session = loaded.session
-                val uiMessages = ChatHistoryMapper.toUiMessages(loaded.messages) { connectorRepo.iconSvgForTool(it) }
-                messages.clear()
-                messages.addAll(uiMessages)
-                indexUiMessages(loaded.session.id, uiMessages)
-                val q = focusQuery.trim()
-                if (q.length >= 2) {
-                    val tokens = q.split(Regex("\\s+")).filter { it.length >= 2 }
-                    val hitIdx = uiMessages.indexOfFirst { m ->
-                        m.text.contains(q, ignoreCase = true) ||
-                            (tokens.size > 1 && tokens.all { m.text.contains(it, ignoreCase = true) })
+                val fallbackSess = sessionList.firstOrNull { it.id == id }
+                val (loaded, uiMessages) = cacheRemoteChatHistory(id, fallbackSession = fallbackSess)
+                if (session?.id == id || !hasCached) {
+                    applyLoadedHistory(loaded, uiMessages, focusQuery)
+                    if (activeSearchQuery.length >= 2) {
+                        searchMatches = searchIndex.search(activeSearchQuery)
                     }
-                    if (hitIdx >= 0) pendingScrollToMessageIndex = hitIdx
                 }
-                val lastStats = loaded.messages.lastOrNull {
-                    it.tokenStats.accumulatedTokens > 0L ||
-                        it.tokenStats.inputTokens > 0L ||
-                        it.tokenStats.outputTokens > 0L ||
-                        it.tokenStats.contextProgress != null
-                }?.tokenStats
-                if (lastStats != null) {
-                    applyServerTokenStats(lastStats, generatedChars = 0)
-                }
-                updateUsageMetrics()
             } catch (e: Exception) {
-                errorText = e.message ?: "Не удалось загрузить историю"
+                if (!hasCached) {
+                    errorText = e.message ?: "Не удалось загрузить историю"
+                }
             }
         }
     }
@@ -1375,9 +1717,19 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         )
 
         val hasActiveConnectors = enabledConnectorIds.isNotEmpty() && connectorToolNames.isNotEmpty()
+        val hasActiveSkills = enabledSkillIds.isNotEmpty() && skills.any { it.id in enabledSkillIds }
+        val hasSkillMention = agentEnabled && SkillRepository.mentionsSkill(effectivePrompt)
         val effectiveAutoMemory = autoMemoryEnabled && !temporaryChatMode
         val hasWorkspace = activeWorkspace() != null && !temporaryChatMode
-        if (!agentEnabled && !hasActiveConnectors && !effectiveAutoMemory && !hasWorkspace) {
+        if (!agentEnabled && searchEnabled && thinkingEnabled && ResearchLevels.isActive(researchLevel)) {
+            launchResearchLoop(
+                question = effectivePrompt,
+                refFileIds = readyIds,
+                firstUserIdx = userIdx
+            )
+            return
+        }
+        if (!agentEnabled && !hasActiveConnectors && !hasActiveSkills && !effectiveAutoMemory && !hasWorkspace && !hasSkillMention) {
             val assistantIdx = messages.size
             messages.add(ChatMessage(text = "", fromUser = false))
             val outgoingPrompt = buildStandardOutgoingPrompt(effectivePrompt)
@@ -1419,29 +1771,39 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private fun buildStandardOutgoingPrompt(userText: String): String {
         val reasoningBlock = consumeReasoningDirective()
         if (contextHeaderSent) {
-            return if (reasoningBlock.isEmpty()) {
+            val prefixParts = mutableListOf<String>()
+            if (reasoningBlock.isNotEmpty()) prefixParts += reasoningBlock
+            if (!uiSpecSent) {
+                uiSpecSent = true
+                prefixParts += ChatUiBlocks.promptSpec()
+            }
+            return if (prefixParts.isEmpty()) {
                 userText
             } else {
-                "$reasoningBlock\n\n[Запрос пользователя]\n$userText"
+                "${prefixParts.joinToString("\n\n")}\n\n[Запрос пользователя]\n$userText"
             }
         }
         contextHeaderSent = true
         val parts = mutableListOf<String>()
         if (reasoningBlock.isNotEmpty()) parts += reasoningBlock
+        if (!uiSpecSent) {
+            uiSpecSent = true
+            parts += ChatUiBlocks.promptSpec()
+        }
         val mem = if (temporaryChatMode) {
             ""
         } else {
             TokenEconomy.clampPromptText(userMemory, TokenEconomy.MAX_USER_MEMORY_CHARS)
         }
         if (mem.isNotEmpty()) {
-            parts += "[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ]\n$mem"
+            parts += "[USER MEM]\n$mem"
         }
         val lang = responseLanguage.trim()
         if (lang.isNotEmpty()) {
-            parts += "[НАСТРОЙКИ ОТВЕТА]\nОтвечай строго на языке: $lang"
+            parts += "[LANG] $lang"
         }
         if (conciseAnswers) {
-            parts += "[СТИЛЬ ОТВЕТА]\nОтвечай кратко и по делу: без вступлений, повторов и лишних примеров."
+            parts += "[STYLE] Concise, no fluff/repeats/extra examples."
         }
         return if (parts.isEmpty()) userText else "${parts.joinToString("\n\n")}\n\n[Запрос пользователя]\n$userText"
     }
@@ -1488,12 +1850,41 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 } else {
                     ""
                 }
+                val skillsIndexBlock = if (!skillsDirectiveSent && enabledSkillIds.isNotEmpty()) {
+                    withContext(Dispatchers.IO) { skillRepo.describeIndexForModel() }
+                } else {
+                    ""
+                }
+                val skillInstallHint = if (withShellAgent) {
+                    SkillRepository.installHintIfMentioned(initialUserText)
+                } else {
+                    ""
+                }
                 val attachmentsNote = if (withShellAgent) buildAttachmentsNote(attachments) else ""
                 val reasoningBlock = consumeReasoningDirective()
+                val uiSpecBlock = if (!uiSpecSent) {
+                    uiSpecSent = true
+                    ChatUiBlocks.promptSpec()
+                } else {
+                    ""
+                }
                 var outgoing = buildString {
                     var appendedMarker = false
                     if (reasoningBlock.isNotEmpty()) {
                         append(reasoningBlock)
+                        append("\n\n")
+                    }
+                    if (uiSpecBlock.isNotEmpty()) {
+                        append(uiSpecBlock)
+                        append("\n\n")
+                    }
+                    if (skillsIndexBlock.isNotEmpty()) {
+                        append(skillsIndexBlock)
+                        append("\n\n")
+                        skillsDirectiveSent = true
+                    }
+                    if (skillInstallHint.isNotEmpty()) {
+                        append(skillInstallHint)
                         append("\n\n")
                     }
                     if (withShellAgent && !agentDirectiveSent) {
@@ -1534,7 +1925,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         connectorsDirectiveSent = true
                         contextHeaderSent = true
                     }
-                    if (reasoningBlock.isNotEmpty() && !appendedMarker) {
+                    if ((reasoningBlock.isNotEmpty() || uiSpecBlock.isNotEmpty() || skillsIndexBlock.isNotEmpty() || skillInstallHint.isNotEmpty()) && !appendedMarker) {
                         append("[Запрос пользователя]\n")
                     }
                     if (attachmentsNote.isNotBlank()) {
@@ -1544,9 +1935,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     append(initialUserText)
                 }
                 val baseTools = if (withShellAgent) {
-                    DeepSeekToolParser.ALLOWED_TOOLS + connectorToolNames
+                    DeepSeekToolParser.ALLOWED_TOOLS + DeepSeekToolParser.SKILL_TOOLS + connectorToolNames
                 } else {
-                    connectorToolNames
+                    DeepSeekToolParser.SKILL_TOOLS + connectorToolNames
                 }
                 val allowedTools = if (effectiveAutoMemory) {
                     baseTools + DeepSeekToolParser.MEMORY_TOOLS
@@ -1560,6 +1951,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     null
                 }
                 val sentOutputs = HashSet<String>()
+                var pendingRefFileIds = refFileIds
                 var sawExternalConnectorOutput = false
                 var currentAssistantIdx = -1
                 var hallucinationRetries = 0
@@ -1622,11 +2014,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         )
                     }
 
+                    val stepRefFileIds = pendingRefFileIds
+                    pendingRefFileIds = emptyList()
                     try {
                         sendReducedWithRecovery(
                             initialSession = session ?: currentSession,
                             prompt = outgoing,
-                            refFileIds = if (step == 0) refFileIds else emptyList(),
+                            refFileIds = stepRefFileIds,
                             thinkingEnabled = thinkingEnabled,
                             searchEnabled = searchEnabled,
                             onEvent = stepEventHandler
@@ -1718,7 +2112,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         val title = toolExecutor.describeTool(call.tool, call.args)
                         val iconSvg = connectorRepo.iconSvgForTool(call.tool)
                         val isExternalConnector = toolExecutor.isConnectorTool(call.tool)
-                        val isMutating = toolExecutor.isMutatingTool(call.tool)
+                        val isMutating = toolExecutor.isMutatingTool(call.tool, call.args)
                         val mustPromptAfterUntrusted = sawExternalConnectorOutput && isMutating
                         if (isMutating && (!agentAutoApprove || mustPromptAfterUntrusted)) {
                             val deferred = CompletableDeferred<ToolApprovalDecision>()
@@ -1783,8 +2177,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             call.tool,
                             call.args,
                             defaultTimeoutSec = commandTimeoutSec,
-                            maxOutputChars = maxToolOutputChars
+                            maxOutputChars = maxToolOutputChars,
+                            thinkingEnabled = thinkingEnabled
                         )
+                        if (result.attachFileIds.isNotEmpty()) {
+                            pendingRefFileIds = (pendingRefFileIds + result.attachFileIds).distinct()
+                        }
                         if (result.savedChars > 0) {
                             recordSavedChars(result.savedChars)
                         }
@@ -1818,6 +2216,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             short
                         } else {
                             result.outputForModel
+                        }
+                        if (result.ok && result.tool == "shell") {
+                            val cmdText = call.args.optString("command").ifBlank { call.args.optString("cmd") }
+                            if (cmdText.contains("skills", ignoreCase = true) || cmdText.contains("SKILL.md", ignoreCase = true)) {
+                                refreshSkills()
+                            }
                         }
                         outputs += modelOutput
                         val toolOutputTokens = (modelOutput.length / calibratedCharsPerToken).roundToLong()
@@ -1878,6 +2282,17 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             viewModelScope.launch {
                 runCatching { chatRepo.stopStream(activeSession.id, msgId) }
             }
+        }
+    }
+
+    fun canRetryLastAssistant(): Boolean =
+        !streaming && messages.indexOfLast { !it.fromUser && (it.regenerateMessageId ?: it.messageId) != null } >= 0
+
+    fun retryLastAssistant() {
+        val idx = messages.indexOfLast { !it.fromUser && (it.regenerateMessageId ?: it.messageId) != null }
+        if (idx >= 0) {
+            errorText = null
+            regenerateAt(idx)
         }
     }
 
@@ -2147,6 +2562,483 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    private fun launchResearchLoop(
+        question: String,
+        refFileIds: List<String>,
+        firstUserIdx: Int
+    ) {
+        activeJob?.cancel()
+        streaming = true
+        errorText = null
+        limitError = null
+        streamStageOverride = ""
+        interruptedAssistantIndex = null
+        val assistantIdx = messages.size
+        messages.add(ChatMessage(text = "", fromUser = false))
+        activeAssistantIndex = assistantIdx
+        activeResponseMessageId = null
+        val level = ResearchLevels.clamp(researchLevel)
+        val totalBudget = maxOf(1, ResearchLevels.maxSubqueries(level))
+        val initialWaveLimit = ResearchLevels.initialWaveSize(level).coerceIn(1, totalBudget)
+        val maxFollowUpWaves = ResearchLevels.maxFollowUpWaves(level)
+        startUsageTicker()
+
+        activeJob = viewModelScope.launch {
+            var receivedAny = false
+            try {
+                val currentSession = ensureActiveSession()
+                prepareTurnTokenTracking(assistantIndex = assistantIdx, userChars = question.length)
+
+                suspend fun runStep(
+                    prompt: String,
+                    thinking: Boolean,
+                    search: Boolean,
+                    stepRefIds: List<String>,
+                    onProgress: (DeepSeekChatSnapshot) -> Unit = {}
+                ): ResearchStepResult {
+                    var raw = ""
+                    var lastSnapshot: DeepSeekChatSnapshot? = null
+                    var stepStatus: String? = null
+                    var stepResponseId: Int? = null
+                    val stepCitations = ArrayList<SearchCitation>()
+                    var stepThinkingChars = 0
+                    var stepResponseChars = 0
+
+                    fun capture(event: DeepSeekChatEvent, snapshot: DeepSeekChatSnapshot) {
+                        if (event is DeepSeekChatEvent.Ready) {
+                            stepResponseId = event.responseMessageId ?: stepResponseId
+                            activeResponseMessageId = event.responseMessageId
+                            val responseId = event.responseMessageId
+                            if (responseId != null) {
+                                val current = messages.getOrNull(assistantIdx)
+                                if (current != null) {
+                                    messages[assistantIdx] = current.copy(
+                                        messageId = responseId,
+                                        parentId = current.parentId ?: event.requestMessageId,
+                                        regenerateMessageId = current.regenerateMessageId
+                                            ?: current.messageId
+                                            ?: responseId
+                                    )
+                                }
+                                if (firstUserIdx in messages.indices &&
+                                    messages[firstUserIdx].messageId == null &&
+                                    event.requestMessageId != null
+                                ) {
+                                    messages[firstUserIdx] = messages[firstUserIdx].copy(
+                                        messageId = event.requestMessageId
+                                    )
+                                }
+                                session = session?.copy(currentMessageId = responseId)
+                            }
+                        }
+                        if (event is DeepSeekChatEvent.Delta || event is DeepSeekChatEvent.Finished) {
+                            if (streamStartedAtMs == 0L &&
+                                (snapshot.responseText.isNotEmpty() || snapshot.thinkingText.isNotEmpty())
+                            ) {
+                                streamStartedAtMs = System.currentTimeMillis()
+                            }
+                            raw = snapshot.responseText
+                            stepStatus = snapshot.responseStatus
+                            stepResponseChars = snapshot.responseText.length
+                            stepThinkingChars = snapshot.thinkingText.length
+                            if (snapshot.citations.isNotEmpty() && snapshot.citations.size >= stepCitations.size) {
+                                stepCitations.clear()
+                                stepCitations.addAll(snapshot.citations)
+                            }
+                            lastSnapshot = snapshot
+                            applyServerTokenStats(
+                                stats = snapshot.tokenStats,
+                                generatedChars = snapshot.responseText.length + snapshot.thinkingText.length
+                            )
+                            updateUsageMetrics()
+                        }
+                        onProgress(snapshot)
+                    }
+
+                    val handler: (DeepSeekChatEvent, DeepSeekChatSnapshot) -> Unit = { event, snapshot ->
+                        receivedAny = true
+                        capture(event, snapshot)
+                    }
+
+                    try {
+                        sendReducedWithRecovery(
+                            initialSession = session ?: currentSession,
+                            prompt = prompt,
+                            refFileIds = stepRefIds,
+                            thinkingEnabled = thinking,
+                            searchEnabled = search,
+                            onEvent = handler
+                        )
+                    } catch (io: java.io.IOException) {
+                        val isClientError = io is DeepSeekBizException ||
+                            (io is HttpStatusException && io.statusCode in 400..499)
+                        val resumeId = stepResponseId
+                        val activeSessId = (session ?: currentSession).id
+                        if (!isClientError && resumeId != null) {
+                            streamStageOverride = AppI18n.s("Восстановление стрима…", "Resuming stream…")
+                            delay(500)
+                            chatRepo.resumeStreamReduced(
+                                chatSessionId = activeSessId,
+                                messageId = resumeId,
+                                onEvent = handler
+                            )
+                        } else {
+                            throw io
+                        }
+                    }
+
+                    var autoContinues = 0
+                    while (
+                        stepStatus.equals("INCOMPLETE", ignoreCase = true) &&
+                        stepResponseId != null &&
+                        autoContinues < 2
+                    ) {
+                        autoContinues++
+                        val contId = stepResponseId ?: break
+                        val activeSessId = (session ?: currentSession).id
+                        val contBaseRaw = raw
+                        streamStageOverride = AppI18n.s("Продолжение ответа…", "Continuing response…")
+                        chatRepo.continueMessageReduced(
+                            chatSessionId = activeSessId,
+                            messageId = contId
+                        ) { event, snapshot ->
+                            receivedAny = true
+                            capture(event, snapshot)
+                            if (event is DeepSeekChatEvent.Delta || event is DeepSeekChatEvent.Finished) {
+                                raw = contBaseRaw + snapshot.responseText
+                                stepResponseChars = raw.length
+                            }
+                        }
+                    }
+
+                    freezeTurnElapsed()
+                    recordRequestUsage(
+                        isAgent = false,
+                        extraInputChars = prompt.length,
+                        generatedChars = stepResponseChars + stepThinkingChars
+                    )
+                    updateUsageMetrics()
+                    activeResponseMessageId = null
+                    return ResearchStepResult(
+                        text = raw,
+                        thinking = lastSnapshot?.thinkingText.orEmpty(),
+                        citations = stepCitations.toList()
+                    )
+                }
+
+                val activeWs = if (temporaryChatMode) null else activeWorkspace()
+                val activeFacts = if (temporaryChatMode) emptyList() else activeAutoMemoryFacts()
+                val effectiveUserMemory = if (temporaryChatMode) "" else userMemory
+                val reasoningBlock = consumeReasoningDirective(enabled = true)
+                val sharedContext = toolExecutor.buildConnectorsOnlyDirective(
+                    userMemory = effectiveUserMemory,
+                    responseLanguage = responseLanguage,
+                    connectorsBlock = "",
+                    includeContextHeader = true,
+                    workspace = activeWs,
+                    autoMemoryFacts = activeFacts,
+                    autoMemoryEnabled = false,
+                    conciseAnswers = conciseAnswers
+                )
+                val researchContextHeader = listOf(reasoningBlock, sharedContext)
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n\n")
+                contextHeaderSent = true
+
+                var usedRefs = false
+                var activePlan = ResearchPrompts.quickPlan(question)
+                if (ResearchLevels.usesPlan(level)) {
+                    tokenLimitProblem()?.let { problem ->
+                        limitError = problem
+                        errorText = null
+                        return@launch
+                    }
+                    streamStageOverride = AppI18n.s("Планирование исследования…", "Planning research…")
+                    val rawPlan = runStep(
+                        prompt = ResearchPrompts.planPrompt(
+                            question = question,
+                            maxSubqueries = initialWaveLimit,
+                            contextHeader = researchContextHeader
+                        ),
+                        thinking = true,
+                        search = false,
+                        stepRefIds = if (!usedRefs) refFileIds else emptyList()
+                    ).text
+                    usedRefs = usedRefs || refFileIds.isNotEmpty()
+                    activePlan = ResearchPrompts.parsePlan(rawPlan, question, initialWaveLimit)
+                    runCatching {
+                        android.util.Log.i(
+                            "DeepSeekResearch",
+                            "plan fromModel=${activePlan.fromModel} subs=${activePlan.subqueries.size} rawLen=${rawPlan.length}"
+                        )
+                    }
+                }
+
+                val roundDigests = ArrayList<ResearchPromptDigest>()
+                val roundCitations = ArrayList<List<SearchCitation>>()
+                val allRoundBlocks = ArrayList<ChatStreamBlock>()
+                val sources = ArrayList<SearchCitation>()
+                val executedNormalized = HashSet<String>()
+                var globalIndex = emptyMap<String, Int>()
+                var hitTokenLimitDuringSearch = false
+
+                // Surface the plan immediately so the user sees the research scope before round 1 finishes.
+                allRoundBlocks += ChatStreamBlock(ChatBlockType.SEARCH, ResearchPrompts.formatPlanForUi(activePlan))
+                messages[assistantIdx] = messages[assistantIdx].copy(blocks = allRoundBlocks.toList())
+
+                var currentWave = activePlan.subqueries
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && executedNormalized.add(it.lowercase()) }
+                    .take(initialWaveLimit)
+                    .ifEmpty {
+                        val fb = ResearchPrompts.fallbackQuery(question)
+                        executedNormalized.add(fb.lowercase())
+                        listOf(fb)
+                    }
+
+                var waveIndex = 0
+                while (currentWave.isNotEmpty()) {
+                    waveIndex++
+                    for (subquery in currentWave) {
+                        if (tokenLimitProblem() != null) {
+                            hitTokenLimitDuringSearch = true
+                            break
+                        }
+                        val doneCount = roundDigests.size + 1
+                        val waveTag = if (maxFollowUpWaves > 0) " · волна $waveIndex" else ""
+                        val waveTagEn = if (maxFollowUpWaves > 0) " · wave $waveIndex" else ""
+                        streamStageOverride = AppI18n.s(
+                            "Поиск $doneCount/$totalBudget$waveTag…",
+                            "Search $doneCount/$totalBudget$waveTagEn…"
+                        )
+                        val roundPrompt = ResearchPrompts.roundPrompt(
+                            goal = activePlan.goal,
+                            subquery = subquery,
+                            index = doneCount,
+                            total = totalBudget,
+                            includeGoal = ResearchLevels.usesPlan(level) || doneCount > 1
+                        )
+                        val step = runStep(
+                            prompt = roundPrompt,
+                            thinking = true,
+                            search = true,
+                            stepRefIds = if (!usedRefs) refFileIds else emptyList()
+                        )
+                        usedRefs = usedRefs || refFileIds.isNotEmpty()
+                        val notes = step.text.trim().take(ResearchPrompts.MAX_NOTES_CHARS)
+                        roundCitations += step.citations
+                        val deduped = ResearchPrompts.dedupeCitations(roundCitations, maxSources = ResearchPrompts.MAX_SOURCES)
+                        sources.clear()
+                        sources.addAll(deduped)
+                        globalIndex = ResearchPrompts.globalIndexByUrl(sources)
+                        val remapped = ResearchPrompts.remapCitationMarkers(notes, step.citations, globalIndex)
+                        roundDigests += ResearchPromptDigest(subquery = subquery, notes = remapped)
+                        val searchBody = buildString {
+                            append("Запрос: ").append(subquery)
+                            if (remapped.isNotBlank()) append("\n\n").append(remapped)
+                        }.trim()
+                        allRoundBlocks += ChatStreamBlock(ChatBlockType.SEARCH, searchBody)
+                        messages[assistantIdx] = messages[assistantIdx].copy(
+                            blocks = allRoundBlocks.toList(),
+                            citations = sources.toList()
+                        )
+                    }
+
+                    val remaining = totalBudget - roundDigests.size
+                    if (hitTokenLimitDuringSearch || waveIndex > maxFollowUpWaves || remaining <= 0) {
+                        break
+                    }
+                    if (tokenLimitProblem() != null) {
+                        hitTokenLimitDuringSearch = true
+                        break
+                    }
+
+                    val wavesLeft = (maxFollowUpWaves - waveIndex + 1).coerceAtLeast(1)
+                    val maxNew = ((remaining + wavesLeft - 1) / wavesLeft).coerceIn(1, minOf(remaining, 8))
+                    streamStageOverride = AppI18n.s(
+                        "Проверка пробелов (волна $waveIndex)…",
+                        "Checking gaps (wave $waveIndex)…"
+                    )
+                    val gapRaw = runStep(
+                        prompt = ResearchPrompts.gapAnalysisPrompt(
+                            question = question,
+                            plan = activePlan,
+                            rounds = roundDigests,
+                            maxNewQueries = maxNew
+                        ),
+                        thinking = true,
+                        search = false,
+                        stepRefIds = emptyList()
+                    ).text
+                    val gap = ResearchPrompts.parseGapAnalysis(gapRaw, maxNew)
+                    runCatching {
+                        android.util.Log.i(
+                            "DeepSeekResearch",
+                            "gap wave=$waveIndex done=${gap.done} new=${gap.subqueries.size} rawLen=${gapRaw.length}"
+                        )
+                    }
+                    val nextWave = gap.subqueries
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() && executedNormalized.add(it.lowercase()) }
+                        .take(remaining)
+                    if (gap.done || nextWave.isEmpty()) {
+                        break
+                    }
+                    val gapBody = buildString {
+                        appendLine("Волна уточнений ${waveIndex + 1}")
+                        if (gap.gaps.isNotEmpty()) {
+                            appendLine("Пробелы: ${gap.gaps.joinToString("; ")}")
+                        }
+                        nextWave.forEachIndexed { idx, q -> appendLine("${idx + 1}. $q") }
+                    }.trim()
+                    allRoundBlocks += ChatStreamBlock(ChatBlockType.SEARCH, gapBody)
+                    messages[assistantIdx] = messages[assistantIdx].copy(blocks = allRoundBlocks.toList())
+                    currentWave = nextWave
+                }
+
+                if (roundDigests.isEmpty()) {
+                    tokenLimitProblem()?.let { problem ->
+                        limitError = problem
+                        errorText = null
+                        return@launch
+                    }
+                }
+                if (hitTokenLimitDuringSearch) {
+                    streamStageOverride = AppI18n.s("Лимит контекста — переход к отчёту…", "Context limit — synthesizing…")
+                } else {
+                    streamStageOverride = AppI18n.s("Синтез отчёта…", "Synthesizing report…")
+                }
+                val synthesisUiSpec = if (!uiSpecSent) {
+                    uiSpecSent = true
+                    ChatUiBlocks.promptSpec()
+                } else {
+                    ""
+                }
+                val synthesisPrompt = ResearchPrompts.synthesisPrompt(
+                    question = question,
+                    plan = activePlan,
+                    rounds = roundDigests,
+                    sources = sources,
+                    uiSpec = synthesisUiSpec,
+                    contextHeader = researchContextHeader
+                )
+                val baseBlocks = allRoundBlocks.toList()
+                val synthesisHandler: (DeepSeekChatSnapshot) -> Unit = { snapshot ->
+                    val visibleStream = ChatUiBlocks.stripForStreaming(snapshot.responseText)
+                    val thinkingNow = snapshot.thinkingText
+                    val streamUiSplit = ChatUiBlocks.splitIntoBlocks(snapshot.responseText, isStreaming = true)
+                    val liveBlocks = buildList {
+                        addAll(baseBlocks)
+                        if (thinkingNow.isNotBlank()) add(ChatStreamBlock(ChatBlockType.THINK, thinkingNow))
+                        if (streamUiSplit.isNotEmpty()) {
+                            addAll(streamUiSplit)
+                        } else if (visibleStream.isNotBlank()) {
+                            add(ChatStreamBlock(ChatBlockType.RESPONSE, visibleStream))
+                        }
+                    }
+                    val current = messages.getOrNull(assistantIdx)
+                    if (current != null) {
+                        messages[assistantIdx] = current.copy(
+                            text = visibleStream,
+                            thinking = thinkingNow,
+                            blocks = liveBlocks,
+                            citations = sources.toList()
+                        )
+                    }
+                }
+                var synthesis = runStep(
+                    prompt = synthesisPrompt,
+                    thinking = true,
+                    search = false,
+                    stepRefIds = emptyList(),
+                    onProgress = synthesisHandler
+                )
+                runCatching {
+                    android.util.Log.i(
+                        "DeepSeekResearch",
+                        "synthesis#1 rounds=${roundDigests.size} sources=${sources.size} textLen=${synthesis.text.length} thinkLen=${synthesis.thinking.length}"
+                    )
+                }
+                if (synthesis.text.isBlank()) {
+                    streamStageOverride = AppI18n.s("Повтор синтеза отчёта…", "Retrying synthesis…")
+                    val retryPrompt = ResearchPrompts.synthesisPrompt(
+                        question = question,
+                        plan = activePlan,
+                        rounds = roundDigests.map { it.copy(notes = it.notes.take(450)) },
+                        sources = sources.take(40),
+                        uiSpec = "",
+                        contextHeader = researchContextHeader
+                    )
+                    synthesis = runStep(
+                        prompt = retryPrompt,
+                        thinking = false,
+                        search = false,
+                        stepRefIds = emptyList(),
+                        onProgress = synthesisHandler
+                    )
+                    runCatching {
+                        android.util.Log.w(
+                            "DeepSeekResearch",
+                            "synthesis#2 retry textLen=${synthesis.text.length}"
+                        )
+                    }
+                }
+
+                val extraction = ChatUiBlocks.extract(synthesis.text)
+                val finalText = extraction.visibleText.ifBlank {
+                    AppI18n.s(
+                        "Не удалось получить итоговый отчёт от модели после ${roundDigests.size} поисковых шагов. Все собранные выжимки и ${sources.size} источников сохранены выше в блоке «Работа».",
+                        "Failed to receive the final report after ${roundDigests.size} search rounds. All collected notes and ${sources.size} sources are saved above in Work."
+                    )
+                }
+                val finalThinking = synthesis.thinking
+                val finalSplit = if (extraction.visibleText.isNotBlank()) {
+                    ChatUiBlocks.splitIntoBlocks(synthesis.text, isStreaming = false)
+                } else {
+                    emptyList()
+                }
+                val finalBlocks = buildList {
+                    addAll(baseBlocks)
+                    if (finalThinking.isNotBlank()) add(ChatStreamBlock(ChatBlockType.THINK, finalThinking))
+                    if (finalSplit.isNotEmpty()) {
+                        addAll(finalSplit)
+                    } else if (finalText.isNotBlank()) {
+                        add(ChatStreamBlock(ChatBlockType.RESPONSE, finalText))
+                    }
+                }
+                val current = messages.getOrNull(assistantIdx)
+                if (current != null) {
+                    messages[assistantIdx] = current.copy(
+                        text = finalText,
+                        thinking = finalThinking,
+                        searchSummary = "",
+                        blocks = finalBlocks,
+                        citations = sources.toList(),
+                        uiBlocks = extraction.blocks
+                    )
+                }
+            } catch (_: CancellationException) {
+                val msg = messages.getOrNull(assistantIdx)
+                if (msg?.messageId != null) interruptedAssistantIndex = assistantIdx
+            } catch (e: Exception) {
+                handleChatException(e, AppI18n.s("Ошибка исследования", "Research failed"))
+                val msg = messages.getOrNull(assistantIdx)
+                if (msg?.messageId != null) interruptedAssistantIndex = assistantIdx
+            } finally {
+                freezeTurnElapsed()
+                streaming = false
+                activeAssistantIndex = null
+                activeResponseMessageId = null
+                streamStageOverride = ""
+                stopUsageTicker()
+                updateUsageMetrics()
+                indexUiMessages(session?.id, messages)
+                loadSessionsPage(append = false)
+                viewModelScope.launch { chatRepo.prewarmProof() }
+            }
+        }
+    }
+
     private fun launchStream(
         userIndex: Int?,
         assistantIndex: Int,
@@ -2246,7 +3138,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 } else {
                     snapshot.responseText
                 }
-                val stepText = if (baseText.isBlank()) visible else baseText + visible
+                val displayVisible = ChatUiBlocks.stripForStreaming(visible)
+                val extractedUi = ChatUiBlocks.extract(visible).blocks
+                val nextUiBlocks = if (extractedUi.isNotEmpty() || !stripAgentMarkup) {
+                    extractedUi
+                } else {
+                    current.uiBlocks
+                }
+                val stepText = if (baseText.isBlank()) displayVisible else baseText + displayVisible
                 val nextText = if (baseText.isBlank()) mergeSectionText(prefixText, stepText) else stepText
                 val nextThinking = mergeSectionText(prefixThinking, snapshot.thinkingText).ifBlank { current.thinking }
                 val nextSearch = mergeSectionText(prefixSearch, snapshot.searchSummary).ifBlank { current.searchSummary }
@@ -2276,7 +3175,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     nextSearch != current.searchSummary ||
                     nextBlocks != current.blocks ||
                     nextStatus != current.status ||
-                    nextCitations != current.citations
+                    nextCitations != current.citations ||
+                    nextUiBlocks != current.uiBlocks
                 ) {
                     messages[assistantIndex] = current.copy(
                         text = nextText,
@@ -2284,7 +3184,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         searchSummary = nextSearch,
                         blocks = nextBlocks,
                         status = nextStatus,
-                        citations = nextCitations
+                        citations = nextCitations,
+                        uiBlocks = nextUiBlocks
                     )
                 }
                 applyServerTokenStats(
@@ -2318,7 +3219,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 freezeTurnElapsed()
                 val activeMsg = messages.getOrNull(assistantIndex)
                 if (activeMsg != null) {
-                    val finalText = if (baseText.isBlank()) {
+                    val rawFinalText = if (baseText.isBlank()) {
                         if (snapshot.responseText.isNotEmpty() || prefixText.isNotEmpty()) {
                             val rawStepText = if (stripAgentMarkup) {
                                 DeepSeekToolParser.stripMarkup(snapshot.responseText, isStreaming = false)
@@ -2336,6 +3237,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     } else {
                         activeMsg.text
                     }
+                    val uiExtraction = ChatUiBlocks.extract(rawFinalText)
+                    val finalText = ChatUiBlocks.stripForStreaming(uiExtraction.visibleText)
+                    val finalUiBlocks = if (uiExtraction.blocks.isNotEmpty() || !stripAgentMarkup) {
+                        uiExtraction.blocks
+                    } else {
+                        activeMsg.uiBlocks
+                    }
                     val finalBlocks = if (baseText.isBlank()) {
                         val stepBlocks = if (snapshot.blocks.isNotEmpty()) {
                             filterStreamBlocks(snapshot.blocks, stripAgentMarkup, isStreaming = false)
@@ -2350,10 +3258,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     } else {
                         activeMsg.blocks
                     }
-                    if (finalText != activeMsg.text || finalBlocks != activeMsg.blocks) {
+                    if (finalText != activeMsg.text || finalBlocks != activeMsg.blocks || finalUiBlocks != activeMsg.uiBlocks) {
                         messages[assistantIndex] = activeMsg.copy(
                             text = finalText,
-                            blocks = finalBlocks
+                            blocks = finalBlocks,
+                            uiBlocks = finalUiBlocks
                         )
                     }
                 }
@@ -2374,16 +3283,21 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         blocks: List<ChatStreamBlock>,
         stripAgentMarkup: Boolean,
         isStreaming: Boolean
-    ): List<ChatStreamBlock> = blocks.mapNotNull { block ->
-        if (block.type == ChatBlockType.RESPONSE) {
-            val cleaned = if (stripAgentMarkup && (!isStreaming || mightContainAgentMarkup(block.text))) {
-                DeepSeekToolParser.stripMarkup(block.text, isStreaming = isStreaming)
+    ): List<ChatStreamBlock> {
+        var uiIdOffset = 0
+        return blocks.flatMap { block ->
+            if (block.type == ChatBlockType.RESPONSE) {
+                val cleaned = if (stripAgentMarkup && (!isStreaming || mightContainAgentMarkup(block.text))) {
+                    DeepSeekToolParser.stripMarkup(block.text, isStreaming = isStreaming)
+                } else {
+                    block.text
+                }
+                val split = ChatUiBlocks.splitIntoBlocks(cleaned, isStreaming = isStreaming, idOffset = uiIdOffset)
+                uiIdOffset += split.count { it.type == ChatBlockType.UI }
+                split
             } else {
-                block.text
+                listOf(block)
             }
-            if (cleaned.isBlank()) null else block.copy(text = cleaned)
-        } else {
-            block
         }
     }
 
@@ -2492,6 +3406,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
 
         val effectiveTotal = maxOf(exactAccumulatedTokens, exactInputTokens + exactOutputTokens)
+        val activeSessionId = session?.id
+        if (!temporaryChatMode && !activeSessionId.isNullOrBlank() && effectiveTotal > 0L) {
+            container.uiPrefs.saveSessionTokens(activeSessionId, effectiveTotal)
+        }
         val progress = exactContextProgress
         if (progress != null && progress > 0.0005f && effectiveTotal > 0L) {
             calibratedWindowTokens = (effectiveTotal / progress).coerceIn(4_000f, 2_000_000f)
@@ -2610,17 +3528,269 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         stopUsageTicker()
         streaming = false
         liveDirectiveSent = false
-        liveState = LiveVoiceUiState(active = true, phase = LiveVoicePhase.LISTENING)
-        viewModelScope.launch {
-            runCatching { ensureActiveSession() }
-            chatRepo.prewarmProof()
+        ttsAutoUnsupported = false
+        trtcModeActive = false
+        activeTrtcSessionId = null
+        liveState = LiveVoiceUiState(
+            active = true,
+            phase = LiveVoicePhase.PROCESSING,
+            timingSummary = AppI18n.s("Подключение TRTC…", "Connecting TRTC…")
+        )
+        liveCallJob?.cancel()
+        liveCallJob = viewModelScope.launch {
+            val currentSession = runCatching { ensureActiveSession() }.getOrNull()
+            if (!liveState.active) return@launch
+            if (currentSession != null) {
+                val startResult = callRepo.startCall(
+                    chatSessionId = currentSession.id,
+                    parentMessageId = currentSession.currentMessageId
+                )
+                if (!liveState.active) {
+                    if (startResult is CallStartResult.Ready) {
+                        callRepo.stopCall(startResult.room.sessionId)
+                    }
+                    return@launch
+                }
+                when (startResult) {
+                    is CallStartResult.Ready -> {
+                        activeTrtcSessionId = startResult.room.sessionId
+                        trtcModeActive = true
+                        val engine = TrtcCallEngine(appContext) { ev ->
+                            viewModelScope.launch { handleTrtcCallEvent(ev) }
+                        }
+                        trtcCallEngine = engine
+                        val initErr = runCatching {
+                            engine.start(startResult.room, initiallyMuted = liveState.muted)
+                        }.exceptionOrNull()
+                        if (initErr != null) {
+                            stopTrtcInternals(notifyServer = true)
+                            startFallbackLiveVoice(
+                                note = AppI18n.s(
+                                    "TRTC: ${initErr.message ?: initErr.javaClass.simpleName} · резервный Live",
+                                    "TRTC: ${initErr.message ?: initErr.javaClass.simpleName} · Live fallback"
+                                )
+                            )
+                        }
+                        return@launch
+                    }
+                    is CallStartResult.Rejected -> {
+                        val codePart = startResult.bizCode?.let { "code=$it " }
+                            ?: startResult.httpCode?.let { "HTTP $it " }
+                            .orEmpty()
+                        startFallbackLiveVoice(
+                            note = AppI18n.s(
+                                "Call API: $codePart${startResult.reason} · Live",
+                                "Call API: $codePart${startResult.reason} · Live"
+                            )
+                        )
+                        return@launch
+                    }
+                }
+            }
+            startFallbackLiveVoice(note = "")
         }
+    }
+
+    private fun startFallbackLiveVoice(note: String) {
+        if (!liveState.active) return
+        trtcModeActive = false
+        liveState = liveState.copy(
+            phase = if (liveState.muted) LiveVoicePhase.MUTED else LiveVoicePhase.LISTENING,
+            timingSummary = note,
+            errorText = null
+        )
+        viewModelScope.launch { chatRepo.prewarmProof() }
         startLiveMicLoop()
     }
 
+    private fun handleTrtcCallEvent(event: TrtcCallEvent) {
+        if (!liveState.active || !trtcModeActive) return
+        when (event) {
+            TrtcCallEvent.Connected -> {
+                liveState = liveState.copy(
+                    phase = if (liveState.muted) LiveVoicePhase.MUTED else LiveVoicePhase.LISTENING,
+                    timingSummary = "TRTC",
+                    errorText = null
+                )
+            }
+            is TrtcCallEvent.AgentStateChanged -> {
+                val nextPhase = when (event.state) {
+                    2 -> LiveVoicePhase.PROCESSING
+                    3 -> LiveVoicePhase.SPEAKING
+                    else -> if (liveState.muted) LiveVoicePhase.MUTED else LiveVoicePhase.LISTENING
+                }
+                liveState = liveState.copy(phase = nextPhase, errorText = null)
+            }
+            is TrtcCallEvent.Volumes -> {
+                liveState = liveState.copy(
+                    micLevel = if (liveState.muted) 0f else event.userLevel,
+                    speakerLevel = event.speakerLevel
+                )
+            }
+            is TrtcCallEvent.RemoteEnded -> {
+                liveState = liveState.copy(
+                    phase = LiveVoicePhase.ERROR,
+                    errorText = event.reason,
+                    micLevel = 0f,
+                    speakerLevel = 0f
+                )
+                stopTrtcInternals(notifyServer = true)
+            }
+            is TrtcCallEvent.Error -> {
+                liveState = liveState.copy(
+                    phase = LiveVoicePhase.ERROR,
+                    errorText = event.message,
+                    micLevel = 0f,
+                    speakerLevel = 0f
+                )
+            }
+            TrtcCallEvent.Disconnected -> {
+                if (liveState.phase != LiveVoicePhase.ERROR) {
+                    stopLiveMode()
+                }
+            }
+        }
+    }
+
+    private fun stopTrtcInternals(notifyServer: Boolean) {
+        val sid = activeTrtcSessionId
+        activeTrtcSessionId = null
+        trtcModeActive = false
+        val engine = trtcCallEngine
+        trtcCallEngine = null
+        engine?.stop()
+        if (notifyServer && !sid.isNullOrBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                callRepo.stopCall(sid)
+            }
+        }
+    }
+
+    fun toggleLiveReactions(enabled: Boolean) {
+        liveReactionsEnabled = enabled
+        container.uiPrefs.setLiveReactionsEnabled(enabled)
+        if (enabled) {
+            if (!liveReactionBank.isReady() && !liveReactionsPreparing) {
+                prepareLiveReactions(force = false)
+            }
+        } else {
+            cancelLiveReactionsPreparation()
+            stopBackchannelPlayer()
+        }
+    }
+
+    fun prepareLiveReactions(force: Boolean = false) {
+        if (account == null) {
+            liveReactionsError = AppI18n.s(
+                "Сначала войдите в аккаунт DeepSeek",
+                "Sign in to DeepSeek first"
+            )
+            return
+        }
+        if (liveReactionsPreparing) return
+        liveReactionsJob?.cancel()
+        liveReactionsPreparing = true
+        liveReactionsError = null
+        liveReactionsTotal = liveReactionBank.totalCount()
+        liveReactionsDone = if (force) 0 else liveReactionBank.readyCount()
+        liveReactionsCurrentLabel = ""
+        liveReactionsJob = viewModelScope.launch {
+            try {
+                val result = liveReactionBank.prepareAll(
+                    chatRepo = chatRepo,
+                    voiceRepo = voiceRepo,
+                    scope = viewModelScope,
+                    force = force
+                ) { done, total, label ->
+                    viewModelScope.launch {
+                        liveReactionsDone = done
+                        liveReactionsTotal = total
+                        liveReactionsCurrentLabel = label
+                        liveReactionsReadyCount = liveReactionBank.readyCount()
+                    }
+                }
+                liveReactionsReadyCount = result.readyCount
+                liveReactionsTotal = result.totalCount
+                liveReactionsDone = result.readyCount
+                liveReactionsError = result.lastError
+            } catch (_: CancellationException) {
+                liveReactionsReadyCount = liveReactionBank.readyCount()
+            } finally {
+                liveReactionsPreparing = false
+                liveReactionsCurrentLabel = ""
+                liveReactionsJob = null
+            }
+        }
+    }
+
+    fun cancelLiveReactionsPreparation() {
+        liveReactionsJob?.cancel()
+        liveReactionsJob = null
+        liveReactionsPreparing = false
+        liveReactionsCurrentLabel = ""
+        liveReactionsReadyCount = liveReactionBank.readyCount()
+    }
+
+    fun clearLiveReactionsCache() {
+        cancelLiveReactionsPreparation()
+        stopBackchannelPlayer()
+        liveReactionBank.clearAll()
+        liveReactionsReadyCount = 0
+        liveReactionsDone = 0
+        liveReactionsError = null
+    }
+
+    private fun stopBackchannelPlayer() {
+        backchannelMuteUntilMs = 0L
+        backchannelPlaying.set(false)
+        activeBackchannelPlayer?.stopImmediately()
+        activeBackchannelPlayer = null
+    }
+
+    private fun maybePlayBackchannel() {
+        if (!liveState.active || liveState.muted || liveTurnRunning.get()) return
+        if (!backchannelPlaying.compareAndSet(false, true)) return
+        val picked = liveReactionBank.pickBackchannel()
+        if (picked == null) {
+            backchannelPlaying.set(false)
+            return
+        }
+        val (_, pcm) = picked
+        val durationMs = LiveReactionBank.estimatePcmDurationMs(pcm.size).coerceIn(250L, 2_500L)
+        backchannelMuteUntilMs = android.os.SystemClock.elapsedRealtime() + durationMs + 250L
+        val player = StreamingPcmAudioPlayer(volume = 0.72f) { level ->
+            if (liveState.active && !liveTurnRunning.get()) {
+                updateLiveState { it.copy(speakerLevel = level * 0.6f) }
+            }
+        }
+        activeBackchannelPlayer?.stopImmediately()
+        activeBackchannelPlayer = player
+        viewModelScope.launch {
+            try {
+                player.start(this)
+                player.enqueue(pcm)
+                player.finishAndAwaitPlayback()
+            } catch (_: CancellationException) {
+                player.stopImmediately()
+            } finally {
+                if (activeBackchannelPlayer === player) activeBackchannelPlayer = null
+                backchannelPlaying.set(false)
+                if (liveState.active && !liveTurnRunning.get()) {
+                    updateLiveState { it.copy(speakerLevel = 0f) }
+                }
+            }
+        }
+    }
+
     fun stopLiveMode() {
+        liveCallJob?.cancel()
+        liveCallJob = null
+        if (trtcModeActive || trtcCallEngine != null || activeTrtcSessionId != null) {
+            stopTrtcInternals(notifyServer = true)
+        }
         liveMicJob?.cancel()
         liveMicJob = null
+        stopBackchannelPlayer()
         interruptLiveTurnInternal(resumeListening = false)
         activeAsrSession?.cancel()
         activeAsrSession = null
@@ -2629,7 +3799,18 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun toggleLiveMute() {
         val nextMuted = !liveState.muted
+        if (trtcModeActive) {
+            trtcCallEngine?.setMuted(nextMuted)
+            val nextPhase = when {
+                nextMuted && liveState.phase == LiveVoicePhase.LISTENING -> LiveVoicePhase.MUTED
+                !nextMuted && liveState.phase == LiveVoicePhase.MUTED -> LiveVoicePhase.LISTENING
+                else -> liveState.phase
+            }
+            liveState = liveState.copy(muted = nextMuted, phase = nextPhase, micLevel = if (nextMuted) 0f else liveState.micLevel)
+            return
+        }
         if (nextMuted) {
+            stopBackchannelPlayer()
             activeAsrSession?.cancel()
             activeAsrSession = null
         }
@@ -2643,6 +3824,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun retryLiveListening() {
         if (!liveState.active) return
+        if (trtcModeActive) {
+            stopLiveMode()
+            startLiveMode()
+            return
+        }
         liveState = liveState.copy(
             phase = if (liveState.muted) LiveVoicePhase.MUTED else LiveVoicePhase.LISTENING,
             errorText = null
@@ -2664,6 +3850,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun interruptLiveTurn() {
         if (!liveState.active) return
+        if (trtcModeActive) {
+            trtcCallEngine?.sendInterrupt()
+            liveState = liveState.copy(
+                phase = if (liveState.muted) LiveVoicePhase.MUTED else LiveVoicePhase.LISTENING,
+                speakerLevel = 0f
+            )
+            return
+        }
         interruptLiveTurnInternal(resumeListening = true)
     }
 
@@ -2672,12 +3866,16 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val capture = LiveMicrophoneCapture()
         val vad = LiveVadDetector()
         val lang = DeepSeekVoiceProtocol.mapPreferredAsrLanguage(responseLanguage)
+        var speechStartedAtMs = 0L
+        var lastBackchannelAtMs = 0L
 
         liveMicJob = viewModelScope.launch {
             try {
                 capture.streamFrames { pcm, rms ->
                     if (!liveState.active) return@streamFrames
                     if (liveState.muted) {
+                        speechStartedAtMs = 0L
+                        stopBackchannelPlayer()
                         vad.reset(keepNoiseFloor = true)
                         activeAsrSession?.let { pending ->
                             activeAsrSession = null
@@ -2689,80 +3887,125 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         return@streamFrames
                     }
 
-                    liveState = liveState.copy(micLevel = rms)
+                    val nowMs = android.os.SystemClock.elapsedRealtime()
+                    // Skip feeding mic into VAD/ASR while local backchannel plays so it cannot echo or cut off speech.
+                    if (nowMs < backchannelMuteUntilMs && !liveTurnRunning.get()) {
+                        return@streamFrames
+                    }
+
+                    updateLiveState { it.copy(micLevel = rms) }
                     val assistantBusy = liveTurnRunning.get()
-                    val event = vad.feed(pcm, rms, assistantSpeaking = assistantBusy)
+                    val canBargeIn = assistantBusy && liveState.phase == LiveVoicePhase.SPEAKING
+                    val event = vad.feed(
+                        pcm16Le = pcm,
+                        rmsNorm = rms,
+                        assistantSpeaking = canBargeIn,
+                        partialTranscript = if (!canBargeIn) liveState.userTranscript else ""
+                    )
 
                     if (assistantBusy) {
-                        if (event == LiveVadDetector.Event.BARGE_IN && liveState.phase == LiveVoicePhase.SPEAKING) {
+                        speechStartedAtMs = 0L
+                        if (canBargeIn && event == LiveVadDetector.Event.BARGE_IN) {
+                            viewModelScope.launch { chatRepo.prewarmProof() }
                             interruptLiveTurnInternal(resumeListening = true)
                             val asr = openLiveAsr(lang, vad.takePreRoll())
                             asr.sendPcmChunk(pcm)
                             activeAsrSession = asr
+                            speechStartedAtMs = nowMs
                         }
                         return@streamFrames
                     }
 
                     when (event) {
                         LiveVadDetector.Event.SPEECH_STARTED -> {
+                            speechStartedAtMs = nowMs
                             viewModelScope.launch { chatRepo.prewarmProof() }
                             val asr = openLiveAsr(lang, vad.takePreRoll())
                             asr.sendPcmChunk(pcm)
                             activeAsrSession = asr
                         }
                         LiveVadDetector.Event.SPEECH_END -> {
+                            speechStartedAtMs = 0L
+                            stopBackchannelPlayer()
                             activeAsrSession?.let { finishedAsr ->
                                 activeAsrSession = null
                                 launchLiveTurnFromAsr(finishedAsr)
                             }
                         }
                         LiveVadDetector.Event.SPEECH_ABORTED -> {
+                            speechStartedAtMs = 0L
+                            stopBackchannelPlayer()
                             activeAsrSession?.let { abortedAsr ->
                                 activeAsrSession = null
                                 abortedAsr.cancel()
                             }
                             if (!liveTurnRunning.get() && liveState.userTranscript.isNotEmpty()) {
-                                liveState = liveState.copy(userTranscript = "")
+                                updateLiveState { it.copy(userTranscript = "") }
                             }
                         }
                         LiveVadDetector.Event.NONE, LiveVadDetector.Event.BARGE_IN -> {
                             activeAsrSession?.sendPcmChunk(pcm)
+                            if (liveReactionsEnabled &&
+                                activeAsrSession != null &&
+                                !backchannelPlaying.get() &&
+                                speechStartedAtMs > 0L &&
+                                nowMs - speechStartedAtMs >= 3_500L &&
+                                nowMs - lastBackchannelAtMs >= 6_000L &&
+                                vad.currentSilenceFrames() in 7..13
+                            ) {
+                                lastBackchannelAtMs = nowMs
+                                maybePlayBackchannel()
+                            }
                         }
                     }
                 }
             } catch (_: CancellationException) {
                 // Штатное завершение.
             } catch (e: Exception) {
-                liveState = liveState.copy(
-                    phase = LiveVoicePhase.ERROR,
-                    errorText = e.message ?: AppI18n.s("Ошибка доступа к микрофону", "Microphone access error")
-                )
+                updateLiveState {
+                    it.copy(
+                        phase = LiveVoicePhase.ERROR,
+                        errorText = e.message ?: AppI18n.s("Ошибка доступа к микрофону", "Microphone access error")
+                    )
+                }
+            } finally {
+                activeAsrSession?.let { pending ->
+                    activeAsrSession = null
+                    pending.cancel()
+                }
             }
         }
     }
 
     private fun openLiveAsr(lang: String?, preRoll: List<ByteArray>): AsrStreamSession {
         activeAsrSession?.cancel()
-        liveState = liveState.copy(
-            phase = LiveVoicePhase.LISTENING,
-            userTranscript = "",
-            errorText = null
-        )
+        updateLiveState {
+            it.copy(
+                phase = LiveVoicePhase.LISTENING,
+                userTranscript = "",
+                errorText = null
+            )
+        }
+        var createdSession: AsrStreamSession? = null
         val session = voiceRepo.startAsrSession(
             preferredLanguage = lang,
             onPartialText = { partial ->
                 if (liveState.active && !liveTurnRunning.get()) {
-                    liveState = liveState.copy(userTranscript = partial)
+                    updateLiveState { it.copy(userTranscript = partial) }
                 }
             },
             onFailure = { err ->
+                if (activeAsrSession === createdSession) activeAsrSession = null
                 if (liveState.active && !liveTurnRunning.get()) {
-                    liveState = liveState.copy(
-                        errorText = err.message ?: AppI18n.s("Сбой распознавания речи", "Speech recognition error")
-                    )
+                    updateLiveState {
+                        it.copy(
+                            errorText = err.message ?: AppI18n.s("Сбой распознавания речи", "Speech recognition error")
+                        )
+                    }
                 }
             }
         )
+        createdSession = session
         preRoll.forEach { chunk -> session.sendPcmChunk(chunk) }
         return session
     }
@@ -2772,22 +4015,57 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             asr.cancel()
             return
         }
+        val gen = liveTurnGeneration.incrementAndGet()
         liveTurnJob?.cancel()
         liveTurnJob = viewModelScope.launch {
             val turnEndSpeechAt = android.os.SystemClock.elapsedRealtime()
-            liveState = liveState.copy(phase = LiveVoicePhase.PROCESSING, assistantSubtitle = "", errorText = null, timingSummary = "")
+            updateLiveState { it.copy(phase = LiveVoicePhase.PROCESSING, assistantSubtitle = "", errorText = null, timingSummary = "") }
             try {
-                val asrResult = asr.finishAndAwait(timeoutMs = 3_500L)
+                val asrResult = asr.finishAndAwait(timeoutMs = 1_200L)
                 val asrMs = android.os.SystemClock.elapsedRealtime() - turnEndSpeechAt
                 if (!liveState.active) return@launch
                 val text = asrResult.transcript.trim()
                 if (text.isEmpty()) {
                     if (asrResult.errorCode != 0 && !asrResult.errorMessage.isNullOrBlank()) {
-                        liveState = liveState.copy(errorText = asrResult.errorMessage)
+                        updateLiveState { it.copy(errorText = asrResult.errorMessage) }
                     }
                     return@launch
                 }
-                liveState = liveState.copy(userTranscript = text)
+                updateLiveState { it.copy(userTranscript = text) }
+                if (liveReactionsEnabled) {
+                    val clip = LiveReactionBank.matchInstantReply(
+                        transcript = text,
+                        isCached = liveReactionBank::isClipCached,
+                        variantIndex = liveReactionVariantIndex
+                    )
+                    val cachedPcm = clip?.let { liveReactionBank.loadPcm(it.key) }
+                    if (clip != null && cachedPcm != null) {
+                        liveReactionVariantIndex++
+                        stopBackchannelPlayer()
+                        messages.add(ChatMessage(text = text, fromUser = true, parentId = session?.currentMessageId))
+                        messages.add(ChatMessage(text = clip.text, fromUser = false))
+                        val player = StreamingPcmAudioPlayer { level ->
+                            if (liveState.active) {
+                                updateLiveState { it.copy(speakerLevel = level) }
+                            }
+                        }
+                        activeAudioPlayer = player
+                        updateLiveState {
+                            it.copy(
+                                phase = LiveVoicePhase.SPEAKING,
+                                assistantSubtitle = clip.text,
+                                timingSummary = AppI18n.s(
+                                    "ASR ${asrMs}мс · Кэш 0мс",
+                                    "ASR ${asrMs}ms · Cache 0ms"
+                                )
+                            )
+                        }
+                        player.start(this)
+                        player.enqueue(cachedPcm)
+                        player.finishAndAwaitPlayback()
+                        return@launch
+                    }
+                }
                 executeLiveConversationTurn(
                     userText = text,
                     asrAudioId = asrResult.audioId,
@@ -2797,21 +4075,27 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             } catch (_: CancellationException) {
                 // Прервано пользователем.
             } catch (e: Exception) {
-                if (liveState.active) {
-                    liveState = liveState.copy(
-                        phase = LiveVoicePhase.ERROR,
-                        errorText = e.message ?: AppI18n.s("Ошибка голосового запроса", "Voice request error")
-                    )
+                if (liveState.active && liveTurnGeneration.get() == gen) {
+                    updateLiveState {
+                        it.copy(
+                            phase = LiveVoicePhase.ERROR,
+                            errorText = e.message ?: AppI18n.s("Ошибка голосового запроса", "Voice request error")
+                        )
+                    }
                 }
             } finally {
-                liveTurnRunning.set(false)
-                activeAudioPlayer?.stopImmediately()
-                activeAudioPlayer = null
-                if (liveState.active && liveState.phase != LiveVoicePhase.ERROR) {
-                    liveState = liveState.copy(
-                        phase = if (liveState.muted) LiveVoicePhase.MUTED else LiveVoicePhase.LISTENING,
-                        speakerLevel = 0f
-                    )
+                if (liveTurnGeneration.get() == gen) {
+                    liveTurnRunning.set(false)
+                    activeAudioPlayer?.stopImmediately()
+                    activeAudioPlayer = null
+                    if (liveState.active && liveState.phase != LiveVoicePhase.ERROR) {
+                        updateLiveState {
+                            it.copy(
+                                phase = if (it.muted) LiveVoicePhase.MUTED else LiveVoicePhase.LISTENING,
+                                speakerLevel = 0f
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2907,12 +4191,16 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val responseMsgId = runCatching { readyMessageId.await() }.getOrNull()
         val powMs = chatRepo.lastPowElapsedMs
         val readyMs = if (readyAt > 0L) readyAt - llmStartAt else 0L
+        // Keep PoW warm for barge-in or the next spoken turn while streaming TTS.
+        if (liveState.active) {
+            viewModelScope.launch { chatRepo.prewarmProof() }
+        }
 
         if (responseMsgId != null && liveState.active) {
             ttsJob = launch {
                 val player = StreamingPcmAudioPlayer { level ->
                     if (liveState.active) {
-                        liveState = liveState.copy(speakerLevel = level)
+                        updateLiveState { it.copy(speakerLevel = level) }
                     }
                 }
                 activeAudioPlayer = player
@@ -2923,39 +4211,46 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     var firstAudioAt = 0L
                     var ttsMode = "auto"
 
-                    var autoOutcome = runCatching {
-                        voiceRepo.streamTts(
-                            chatSessionId = activeSid,
-                            messageId = responseMsgId,
-                            mode = "auto",
-                            scope = this,
-                            playedChunkSeqProvider = player::playedChunks,
-                            onAudioChunk = { chunk ->
-                                if (firstAudioAt == 0L) {
-                                    firstAudioAt = android.os.SystemClock.elapsedRealtime()
-                                    val firstDeltaMs = if (firstDeltaTextAt > 0L) firstDeltaTextAt - llmStartAt else 0L
-                                    val ttsAutoWaitMs = firstAudioAt - ttsAutoStartAt
-                                    val totalMs = firstAudioAt - turnStartAt
-                                    val summary = "ASR ${asrMs}мс · PoW ${powMs}мс · Ready ${readyMs}мс · TTS(auto) ${ttsAutoWaitMs}мс · Итого ${totalMs}мс"
-                                    Log.i(
-                                        "LiveTiming",
-                                        "mode=$ttsMode sess=${sessionMs}ms asr=${asrMs}ms pow=${powMs}ms ready=${readyMs}ms firstText=${firstDeltaMs}ms ttsFirst=${ttsAutoWaitMs}ms totalToAudio=${totalMs}ms"
-                                    )
-                                    liveState = liveState.copy(phase = LiveVoicePhase.SPEAKING, timingSummary = summary)
-                                } else if (liveState.active && liveState.phase != LiveVoicePhase.SPEAKING) {
-                                    liveState = liveState.copy(phase = LiveVoicePhase.SPEAKING)
+                    var autoOutcome = if (ttsAutoUnsupported) {
+                        null
+                    } else {
+                        runCatching {
+                            voiceRepo.streamTts(
+                                chatSessionId = activeSid,
+                                messageId = responseMsgId,
+                                mode = "auto",
+                                scope = this,
+                                playedChunkSeqProvider = player::playedChunks,
+                                onAudioChunk = { chunk ->
+                                    if (firstAudioAt == 0L) {
+                                        firstAudioAt = android.os.SystemClock.elapsedRealtime()
+                                        val firstDeltaMs = if (firstDeltaTextAt > 0L) firstDeltaTextAt - llmStartAt else 0L
+                                        val ttsAutoWaitMs = firstAudioAt - ttsAutoStartAt
+                                        val totalMs = firstAudioAt - turnStartAt
+                                        val summary = "ASR ${asrMs}мс · PoW ${powMs}мс · Ready ${readyMs}мс · TTS(auto) ${ttsAutoWaitMs}мс · Итого ${totalMs}мс"
+                                        Log.i(
+                                            "LiveTiming",
+                                            "mode=$ttsMode sess=${sessionMs}ms asr=${asrMs}ms pow=${powMs}ms ready=${readyMs}ms firstText=${firstDeltaMs}ms ttsFirst=${ttsAutoWaitMs}ms totalToAudio=${totalMs}ms"
+                                        )
+                                        updateLiveState { it.copy(phase = LiveVoicePhase.SPEAKING, timingSummary = summary) }
+                                    } else if (liveState.active && liveState.phase != LiveVoicePhase.SPEAKING) {
+                                        updateLiveState { it.copy(phase = LiveVoicePhase.SPEAKING) }
+                                    }
+                                    player.enqueue(chunk)
                                 }
-                                player.enqueue(chunk)
-                            }
-                        )
-                    }.onFailure { err ->
-                        Log.w("LiveTiming", "TTS mode=auto failed after ${android.os.SystemClock.elapsedRealtime() - ttsAutoStartAt}ms: ${err.message}")
-                    }.getOrNull()
+                            )
+                        }.onFailure { err ->
+                            Log.w("LiveTiming", "TTS mode=auto failed after ${android.os.SystemClock.elapsedRealtime() - ttsAutoStartAt}ms: ${err.message}")
+                        }.getOrNull()
+                    }
 
                     val autoFailMs = android.os.SystemClock.elapsedRealtime() - ttsAutoStartAt
 
                     if ((autoOutcome == null || autoOutcome.receivedBytes == 0L) && liveState.active) {
-                        Log.w("LiveTiming", "TTS auto returned 0 bytes in ${autoFailMs}ms (code=${autoOutcome?.backendCode}), falling back to manual after LLM")
+                        if (!ttsAutoUnsupported) {
+                            ttsAutoUnsupported = true
+                            Log.w("LiveTiming", "TTS auto returned 0 bytes in ${autoFailMs}ms (code=${autoOutcome?.backendCode}); switching session to manual")
+                        }
                         runCatching { completionDone.await() }
                         val waitLlmMs = android.os.SystemClock.elapsedRealtime() - ttsAutoStartAt
                         if (liveState.active && messages.getOrNull(assistantIdx)?.text?.isNotBlank() == true) {
@@ -2979,9 +4274,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                                             "LiveTiming",
                                             "mode=$ttsMode sess=${sessionMs}ms asr=${asrMs}ms pow=${powMs}ms ready=${readyMs}ms firstText=${firstDeltaMs}ms llmFull=${llmFullMs}ms autoWait=${autoFailMs}ms afterLlmWait=${waitLlmMs}ms ttsFirst=${ttsManualWaitMs}ms totalToAudio=${totalMs}ms"
                                         )
-                                        liveState = liveState.copy(phase = LiveVoicePhase.SPEAKING, timingSummary = summary)
+                                        updateLiveState { it.copy(phase = LiveVoicePhase.SPEAKING, timingSummary = summary) }
                                     } else if (liveState.active && liveState.phase != LiveVoicePhase.SPEAKING) {
-                                        liveState = liveState.copy(phase = LiveVoicePhase.SPEAKING)
+                                        updateLiveState { it.copy(phase = LiveVoicePhase.SPEAKING) }
                                     }
                                     player.enqueue(chunk)
                                 }
@@ -2994,7 +4289,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             val chunkInfo = " · ch=${out.firstChunkSizes.joinToString(",")} hex=${out.firstChunkHex}"
                             Log.i("LiveTiming", "TTS bytes=${out.receivedBytes} chunks=${out.receivedChunks} firstSizes=${out.firstChunkSizes} hex=${out.firstChunkHex}")
                             if (liveState.active && liveState.timingSummary.isNotBlank()) {
-                                liveState = liveState.copy(timingSummary = liveState.timingSummary + chunkInfo)
+                                updateLiveState { it.copy(timingSummary = it.timingSummary + chunkInfo) }
                             }
                         }
                         player.finishAndAwaitPlayback()
@@ -3007,7 +4302,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 } catch (e: Exception) {
                     player.stopImmediately()
                     if (liveState.active) {
-                        liveState = liveState.copy(errorText = e.message ?: "Ошибка озвучки DeepSeek TTS")
+                        updateLiveState { it.copy(errorText = e.message ?: "Ошибка озвучки DeepSeek TTS") }
                     }
                 } finally {
                     if (activeAudioPlayer === player) activeAudioPlayer = null
@@ -3023,6 +4318,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private fun interruptLiveTurnInternal(resumeListening: Boolean) {
         val activeSession = session
         val msgId = activeResponseMessageId
+        liveTurnGeneration.incrementAndGet()
+        stopBackchannelPlayer()
         activeAudioPlayer?.stopImmediately()
         activeAudioPlayer = null
         liveTurnJob?.cancel()
@@ -3049,7 +4346,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     private fun buildLiveOutgoingPrompt(userText: String): String {
         val parts = mutableListOf<String>()
-        val reasoningBlock = consumeReasoningDirective()
+        val reasoningBlock = consumeReasoningDirective(enabled = false)
         if (reasoningBlock.isNotEmpty()) parts += reasoningBlock
         if (!contextHeaderSent) {
             contextHeaderSent = true
@@ -3071,6 +4368,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     override fun onCleared() {
         super.onCleared()
+        cancelLiveReactionsPreparation()
         cleanupTemporarySession(useBackgroundScope = true)
         stopMessageSpeech()
         stopLiveMode()
@@ -3080,6 +4378,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         private const val DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000f
         private const val DEFAULT_CHARS_PER_TOKEN = 3.0f
         private const val MAX_AGENT_STEPS = 48
+        private const val MAX_SYNC_PAGES = 10
+        private const val MAX_SYNC_SESSIONS = 250
         private const val SESSION_PREFETCH_TTL_MS = 10 * 60 * 1000L
 
         fun factory(container: AppContainer): ViewModelProvider.Factory =

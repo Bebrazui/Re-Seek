@@ -83,7 +83,9 @@ import androidx.compose.ui.unit.sp
 import com.example.deepseekclient.data.AgentToolEvent
 import com.example.deepseekclient.data.ChatBlockType
 import com.example.deepseekclient.data.ChatStreamBlock
+import com.example.deepseekclient.data.ChatUiBlock
 import com.example.deepseekclient.data.SearchCitation
+import com.example.deepseekclient.data.UiBlockAnswer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -102,7 +104,8 @@ data class ChatMessage(
     val toolEvents: List<AgentToolEvent> = emptyList(),
     val attachmentPreviews: List<MessageAttachmentPreview> = emptyList(),
     val blocks: List<ChatStreamBlock> = emptyList(),
-    val citations: List<SearchCitation> = emptyList()
+    val citations: List<SearchCitation> = emptyList(),
+    val uiBlocks: List<ChatUiBlock> = emptyList()
 )
 
 @Composable
@@ -116,7 +119,9 @@ fun MessageBubble(
     onEdit: (() -> Unit)? = null,
     onQuote: (() -> Unit)? = null,
     isSpeaking: Boolean = false,
-    onToggleSpeak: (() -> Unit)? = null
+    onToggleSpeak: (() -> Unit)? = null,
+    uiActionsEnabled: Boolean = true,
+    onUiBlockAction: ((blockId: String, answer: UiBlockAnswer) -> Unit)? = null
 ) {
     val du = MaterialTheme.deepUpgrade
     @Suppress("DEPRECATION")
@@ -294,7 +299,8 @@ fun MessageBubble(
             }
             val hasAnyContent = renderedBlocks.any { it.text.isNotBlank() || it.toolEvent != null } ||
                 message.toolEvents.isNotEmpty() ||
-                message.text.isNotBlank()
+                message.text.isNotBlank() ||
+                message.uiBlocks.isNotEmpty()
             val waitingForStream = isStreaming && !hasAnyContent
 
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -316,7 +322,7 @@ fun MessageBubble(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .animateContentSize(tween(180, easing = easeOut))
+                                .then(if (!isStreaming) Modifier.animateContentSize(tween(180, easing = easeOut)) else Modifier)
                         ) {
                             timelineItems.forEachIndexed { itemIdx, item ->
                                 if (itemIdx > 0) {
@@ -364,12 +370,20 @@ fun MessageBubble(
                                             active = groupActive,
                                             autoState = BlockDisclosureState.Full
                                         )
-                                        val searchTotal = item.entries.count { it.block.type == ChatBlockType.SEARCH }
+                                        val planOrWaveCount = item.entries.count {
+                                            it.block.type == ChatBlockType.SEARCH && isResearchMetaBlock(it.block.text)
+                                        }
+                                        val searchTotal = item.entries.count { it.block.type == ChatBlockType.SEARCH } - planOrWaveCount
                                         var searchOrdinal = 0
                                         val hasFailure = item.entries.any { it.block.toolEvent?.ok == false }
+                                        val workTitle = if (searchTotal > 1) {
+                                            "${tr("Работа", "Work")} · $searchTotal"
+                                        } else {
+                                            tr("Работа", "Work")
+                                        }
                                         CompactDisclosureBlock(
                                             icon = AppIcons.Work,
-                                            title = tr("Работа", "Work"),
+                                            title = workTitle,
                                             state = groupState,
                                             onToggle = { toggleFullBlock(groupKey, groupState) },
                                             iconTint = if (hasFailure) du.accentDanger else du.textDim,
@@ -381,12 +395,19 @@ fun MessageBubble(
                                                     val childTitle = when (entry.block.type) {
                                                         ChatBlockType.THINK -> tr("Рассуждение", "Thinking")
                                                         ChatBlockType.SEARCH -> {
-                                                            searchOrdinal++
-                                                            val base = tr("Поиск", "Search")
-                                                            if (searchTotal > 1) "$base $searchOrdinal" else base
+                                                            val metaTitle = researchMetaBlockTitle(entry.block.text)
+                                                            if (metaTitle != null) {
+                                                                metaTitle
+                                                            } else {
+                                                                searchOrdinal++
+                                                                val queryHint = extractSearchQueryHint(entry.block.text)
+                                                                val base = tr("Поиск", "Search")
+                                                                val prefix = if (searchTotal > 1) "$base $searchOrdinal" else base
+                                                                if (queryHint != null) "$prefix · $queryHint" else prefix
+                                                            }
                                                         }
                                                         ChatBlockType.TOOL -> buildToolTitle(entry.block.toolEvent)
-                                                        ChatBlockType.RESPONSE -> ""
+                                                        ChatBlockType.RESPONSE, ChatBlockType.UI -> ""
                                                     }
                                                     val childKey = "proc_${entry.blockIndex}"
                                                     val childThinking = entry.block.type == ChatBlockType.THINK
@@ -415,6 +436,18 @@ fun MessageBubble(
                                                     }
                                                 }
                                             }
+                                        }
+                                    }
+                                    is TimelineItem.UiCard -> {
+                                        val canInteract = uiActionsEnabled && !isStreaming && onUiBlockAction != null
+                                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                            ChatUiBlockCard(
+                                                block = item.uiBlock,
+                                                enabled = canInteract && !item.uiBlock.resolved,
+                                                onAction = { answer ->
+                                                    onUiBlockAction?.invoke(item.uiBlock.id, answer)
+                                                }
+                                            )
                                         }
                                     }
                                     is TimelineItem.Response -> {
@@ -481,6 +514,24 @@ fun MessageBubble(
                                                 )
                                             }
                                         }
+                                    }
+                                }
+                            }
+
+                            if (message.uiBlocks.isNotEmpty() && timelineItems.none { it is TimelineItem.UiCard }) {
+                                val canInteract = uiActionsEnabled && !isStreaming && onUiBlockAction != null
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    message.uiBlocks.forEach { block ->
+                                        ChatUiBlockCard(
+                                            block = block,
+                                            enabled = canInteract && !block.resolved,
+                                            onAction = { answer ->
+                                                onUiBlockAction?.invoke(block.id, answer)
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -591,7 +642,7 @@ private fun StencilProcessingLabel(text: String) {
     )
 
     val baseColor = if (du.isDark) du.textMuted else Color(0xFF666666)
-    val highlightColor = Color.White
+    val highlightColor = du.textPrimary
     val center = textWidthPx * shimmerProgress
     val bandHalfWidth = (textWidthPx * 0.28f).coerceAtLeast(42f)
 
@@ -655,6 +706,7 @@ internal sealed interface TimelineItem {
     data class SingleProcess(val blockIndex: Int, val block: ChatStreamBlock) : TimelineItem
     data class WorkGroup(val startIndex: Int, val entries: List<IndexedProcessBlock>) : TimelineItem
     data class Response(val blockIndex: Int, val block: ChatStreamBlock) : TimelineItem
+    data class UiCard(val blockIndex: Int, val uiBlock: ChatUiBlock) : TimelineItem
 }
 
 internal fun groupTimelineBlocks(blocks: List<ChatStreamBlock>): List<TimelineItem> {
@@ -681,6 +733,13 @@ internal fun groupTimelineBlocks(blocks: List<ChatStreamBlock>): List<TimelineIt
                 flushProcess()
                 out += TimelineItem.Response(idx, block)
             }
+            ChatBlockType.UI -> {
+                val card = block.uiBlock
+                if (card != null) {
+                    flushProcess()
+                    out += TimelineItem.UiCard(idx, card)
+                }
+            }
         }
     }
     flushProcess()
@@ -691,7 +750,7 @@ private fun processBlockIcon(block: ChatStreamBlock): ImageVector = when (block.
     ChatBlockType.THINK -> AppIcons.Think
     ChatBlockType.SEARCH -> AppIcons.Globe
     ChatBlockType.TOOL -> resolveToolIcon(block.toolEvent)
-    ChatBlockType.RESPONSE -> AppIcons.Work
+    ChatBlockType.RESPONSE, ChatBlockType.UI -> AppIcons.Work
 }
 
 private fun resolveToolIcon(event: AgentToolEvent?): ImageVector {
@@ -710,7 +769,7 @@ private fun processBlockTitle(block: ChatStreamBlock): String = when (block.type
     ChatBlockType.THINK -> AppI18n.s("Рассуждение", "Thinking")
     ChatBlockType.SEARCH -> AppI18n.s("Поиск", "Search")
     ChatBlockType.TOOL -> buildToolTitle(block.toolEvent)
-    ChatBlockType.RESPONSE -> ""
+    ChatBlockType.RESPONSE, ChatBlockType.UI -> ""
 }
 
 private fun buildToolTitle(event: AgentToolEvent?): String {
@@ -722,10 +781,29 @@ private fun buildToolTitle(event: AgentToolEvent?): String {
     }
 }
 
+private fun researchMetaBlockTitle(text: String): String? {
+    val firstLine = text.lineSequence().firstOrNull()?.trim().orEmpty()
+    return when {
+        firstLine.startsWith("План исследования") -> firstLine.take(40)
+        firstLine.startsWith("Волна уточнений") -> firstLine.take(40)
+        else -> null
+    }
+}
+
+private fun isResearchMetaBlock(text: String): Boolean = researchMetaBlockTitle(text) != null
+
+private fun extractSearchQueryHint(text: String): String? {
+    val firstLine = text.lineSequence().firstOrNull()?.trim().orEmpty()
+    if (!firstLine.startsWith("Запрос:")) return null
+    val query = firstLine.removePrefix("Запрос:").trim()
+    if (query.isEmpty()) return null
+    return if (query.length > 36) query.take(36).trimEnd() + "…" else query
+}
+
 private fun processBlockCanExpand(block: ChatStreamBlock): Boolean = when (block.type) {
     ChatBlockType.TOOL -> block.toolEvent?.detail?.isNotBlank() == true
     ChatBlockType.THINK, ChatBlockType.SEARCH -> block.text.isNotBlank()
-    ChatBlockType.RESPONSE -> false
+    ChatBlockType.RESPONSE, ChatBlockType.UI -> false
 }
 
 @Composable

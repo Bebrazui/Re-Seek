@@ -56,4 +56,30 @@ class DeepSeekToolParserTest {
         assertEquals("", DeepSeekToolParser.stripMarkup("```json", isStreaming = true))
         assertEquals("Привет", DeepSeekToolParser.stripMarkup("Привет\n```json:", isStreaming = true))
     }
+
+    @Test
+    fun parsesBgAndAnalysToolsAndChecksMutatingRules() {
+        val raw = """
+            ```json:tool
+            {"tool":"background","action":"start","command":"python3 -m http.server 8000 --bind 0.0.0.0"}
+            ```
+            ```json:tool
+            {"tool":"analyze_image","path":"/root/out/shot.png"}
+            ```
+            ```json:tool
+            {"tool":"bg","action":"status","id":"t1"}
+            ```
+        """.trimIndent()
+        val calls = DeepSeekToolParser.extractToolCalls(raw)
+        assertEquals(3, calls.size)
+        assertEquals("bg", calls[0].tool)
+        assertEquals("analys", calls[1].tool)
+        assertEquals("/root/out/shot.png", calls[1].args.getString("path"))
+        assertEquals("bg", calls[2].tool)
+
+        val executor = AgentToolExecutor()
+        assertTrue(executor.isMutatingTool(calls[0].tool, calls[0].args))
+        assertTrue(executor.isMutatingTool(calls[1].tool, calls[1].args))
+        assertTrue(!executor.isMutatingTool(calls[2].tool, calls[2].args))
+    }
 }
