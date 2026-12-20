@@ -183,6 +183,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         private set
     var uiScale by mutableFloatStateOf(container.uiPrefs.uiScale())
         private set
+    var automationRules by mutableStateOf(container.automationStore.loadAll())
+        private set
+    var pendingAutomationPermissionCheck by mutableStateOf(false)
+        private set
+    val enabledSkillsList: List<SkillEntry>
+        get() = skills.filter { it.id in enabledSkillIds }
     var appLanguage by mutableStateOf(container.uiPrefs.appLanguage())
         private set
     val isEnglishUi: Boolean
@@ -252,6 +258,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var contextHeaderSent = false
     private var lastSentReasoningLevel = -1
     private var uiSpecSent = false
+    private var automationModeActive = false
 
     var streaming by mutableStateOf(false)
         private set
@@ -437,6 +444,45 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun dismissSplash() {
         showSplash = false
+    }
+
+    fun refreshAutomations() {
+        automationRules = container.automationStore.loadAll()
+    }
+
+    fun upsertAutomation(rule: com.example.deepseekclient.data.automation.AutomationRule) {
+        automationRules = container.automationStore.upsert(rule)
+        val saved = automationRules.firstOrNull { it.id == rule.normalized().id } ?: rule.normalized()
+        com.example.deepseekclient.automation.AutomationScheduler.syncRule(appContext, saved)
+    }
+
+    fun toggleAutomation(id: String, enabled: Boolean) {
+        val current = container.automationStore.findById(id) ?: return
+        val updated = current.copy(enabled = enabled)
+        automationRules = container.automationStore.upsert(updated)
+        com.example.deepseekclient.automation.AutomationScheduler.syncRule(appContext, updated)
+    }
+
+    fun deleteAutomation(id: String) {
+        com.example.deepseekclient.automation.AutomationScheduler.cancelRule(appContext, id)
+        automationRules = container.automationStore.delete(id)
+    }
+
+    fun runAutomationNow(id: String) {
+        if (container.automationStore.findById(id) == null) return
+        com.example.deepseekclient.automation.AutomationScheduler.runNow(appContext, id)
+    }
+
+    fun consumeAutomationPermissionCheck() {
+        pendingAutomationPermissionCheck = false
+    }
+
+    fun startAutomationInChat() {
+        if (prompt.isBlank()) {
+            prompt = "/${com.example.deepseekclient.data.SlashCommands.AUTOMATION_COMMAND} "
+        } else if (!prompt.contains("/${com.example.deepseekclient.data.SlashCommands.AUTOMATION_COMMAND}")) {
+            prompt = "/${com.example.deepseekclient.data.SlashCommands.AUTOMATION_COMMAND} $prompt"
+        }
     }
 
     fun refreshConnectors() {
@@ -742,6 +788,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (block.resolved) return
         val promptText = ChatUiBlocks.promptFor(block, answer)
         val resolvedLabel = when {
+            answer is UiBlockAnswer.EnableAgent && answer.accepted ->
+                AppI18n.s("Режим агента включён", "Agent mode enabled")
             promptText != null -> promptText.take(80)
             answer is UiBlockAnswer.Confirm && !answer.accepted ->
                 block.cancelLabel.ifBlank { AppI18n.s("Отменено", "Cancelled") }
@@ -759,6 +807,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }
         }
         messages[messageIndex] = message.copy(uiBlocks = updatedBlocks, blocks = updatedStreamBlocks)
+        if (answer is UiBlockAnswer.EnableAgent && answer.accepted) {
+            agentEnabled = true
+            if (ResearchLevels.isActive(researchLevel)) {
+                researchLevel = ResearchLevels.MIN_LEVEL
+                container.uiPrefs.setResearchLevel(ResearchLevels.MIN_LEVEL)
+            }
+        }
         if (promptText != null) {
             prompt = ""
             quotedText = null
@@ -1500,6 +1555,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         skillsDirectiveSent = false
         contextHeaderSent = false
         uiSpecSent = false
+        automationModeActive = false
         lastSentReasoningLevel = -1
         liveDirectiveSent = false
         resetTokenTracking()
@@ -1604,6 +1660,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 (msg.content.contains("[UI-БЛОКИ]") || msg.content.contains("[UI] Optional end block"))
         }
         if (historyHasUiSpec) uiSpecSent = true
+        automationModeActive = loaded.messages.any { msg ->
+            msg.content.contains("[AUTOMATION]") ||
+                msg.content.contains("automation.create") ||
+                msg.content.contains("/automation")
+        }
         val persisted = container.uiPrefs.savedSessionTokens(loaded.session.id)
         val currentServerTotal = maxOf(exactAccumulatedTokens, exactInputTokens + exactOutputTokens)
         if (persisted > currentServerTotal) {
@@ -1716,12 +1777,20 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             )
         )
 
+        val slashParsed = com.example.deepseekclient.data.SlashCommands.parseUsedCommands(
+            effectivePrompt,
+            enabledSkillIds
+        )
+        if (slashParsed.hasAutomation) {
+            automationModeActive = true
+        }
+        val allowAutomationTools = slashParsed.hasAutomation || automationModeActive
         val hasActiveConnectors = enabledConnectorIds.isNotEmpty() && connectorToolNames.isNotEmpty()
         val hasActiveSkills = enabledSkillIds.isNotEmpty() && skills.any { it.id in enabledSkillIds }
         val hasSkillMention = agentEnabled && SkillRepository.mentionsSkill(effectivePrompt)
         val effectiveAutoMemory = autoMemoryEnabled && !temporaryChatMode
         val hasWorkspace = activeWorkspace() != null && !temporaryChatMode
-        if (!agentEnabled && searchEnabled && thinkingEnabled && ResearchLevels.isActive(researchLevel)) {
+        if (!agentEnabled && !allowAutomationTools && slashParsed.skillIds.isEmpty() && searchEnabled && thinkingEnabled && ResearchLevels.isActive(researchLevel)) {
             launchResearchLoop(
                 question = effectivePrompt,
                 refFileIds = readyIds,
@@ -1729,11 +1798,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             )
             return
         }
-        if (!agentEnabled && !hasActiveConnectors && !hasActiveSkills && !effectiveAutoMemory && !hasWorkspace && !hasSkillMention) {
+        if (!agentEnabled && !hasActiveConnectors && !hasActiveSkills && !effectiveAutoMemory && !hasWorkspace && !hasSkillMention && !allowAutomationTools && slashParsed.skillIds.isEmpty()) {
             val assistantIdx = messages.size
             messages.add(ChatMessage(text = "", fromUser = false))
             val outgoingPrompt = buildStandardOutgoingPrompt(effectivePrompt)
-            launchStream(userIdx, assistantIdx) { onEvent ->
+            launchStream(userIdx, assistantIdx, checkBlockedAgentTool = true) { onEvent ->
                 val currentSession = ensureActiveSession()
                 sendReducedWithRecovery(
                     initialSession = currentSession,
@@ -1752,7 +1821,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             refFileIds = readyIds,
             firstUserIdx = userIdx,
             attachments = readyAttachments,
-            withShellAgent = agentEnabled
+            withShellAgent = agentEnabled,
+            forceAutomationTools = allowAutomationTools,
+            sendAutomationDirective = slashParsed.hasAutomation,
+            forcedSkillIds = slashParsed.skillIds
         )
     }
 
@@ -1813,7 +1885,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         refFileIds: List<String>,
         firstUserIdx: Int,
         attachments: List<ChatAttachment> = emptyList(),
-        withShellAgent: Boolean = true
+        withShellAgent: Boolean = true,
+        forceAutomationTools: Boolean = false,
+        sendAutomationDirective: Boolean = forceAutomationTools,
+        forcedSkillIds: List<String> = emptyList()
     ) {
         activeJob?.cancel()
         streaming = true
@@ -1855,6 +1930,22 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 } else {
                     ""
                 }
+                val preloadedSkillsBlock = if (forcedSkillIds.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        forcedSkillIds.mapNotNull { skillId ->
+                            skillRepo.loadSkillForModel(skillId)?.let { skill ->
+                                "[SKILL ${skill.id}]\n${skill.body}"
+                            }
+                        }.joinToString("\n\n")
+                    }
+                } else {
+                    ""
+                }
+                val automationDirectiveBlock = if (sendAutomationDirective) {
+                    com.example.deepseekclient.data.SlashCommands.automationPromptDirective()
+                } else {
+                    ""
+                }
                 val skillInstallHint = if (withShellAgent) {
                     SkillRepository.installHintIfMentioned(initialUserText)
                 } else {
@@ -1882,6 +1973,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         append(skillsIndexBlock)
                         append("\n\n")
                         skillsDirectiveSent = true
+                    }
+                    if (preloadedSkillsBlock.isNotEmpty()) {
+                        append(preloadedSkillsBlock)
+                        append("\n\n")
+                    }
+                    if (automationDirectiveBlock.isNotEmpty()) {
+                        append(automationDirectiveBlock)
+                        append("\n\n")
                     }
                     if (skillInstallHint.isNotEmpty()) {
                         append(skillInstallHint)
@@ -1925,7 +2024,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         connectorsDirectiveSent = true
                         contextHeaderSent = true
                     }
-                    if ((reasoningBlock.isNotEmpty() || uiSpecBlock.isNotEmpty() || skillsIndexBlock.isNotEmpty() || skillInstallHint.isNotEmpty()) && !appendedMarker) {
+                    if ((reasoningBlock.isNotEmpty() || uiSpecBlock.isNotEmpty() || skillsIndexBlock.isNotEmpty() || preloadedSkillsBlock.isNotEmpty() || automationDirectiveBlock.isNotEmpty() || skillInstallHint.isNotEmpty()) && !appendedMarker) {
                         append("[Запрос пользователя]\n")
                     }
                     if (attachmentsNote.isNotBlank()) {
@@ -1939,10 +2038,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 } else {
                     DeepSeekToolParser.SKILL_TOOLS + connectorToolNames
                 }
-                val allowedTools = if (effectiveAutoMemory) {
+                val withMemoryTools = if (effectiveAutoMemory) {
                     baseTools + DeepSeekToolParser.MEMORY_TOOLS
                 } else {
                     baseTools
+                }
+                val allowedTools = if (forceAutomationTools) {
+                    withMemoryTools + DeepSeekToolParser.AUTOMATION_TOOLS
+                } else {
+                    withMemoryTools
                 }
 
                 val maxToolOutputChars = if (tokenEconomyEnabled) {
@@ -1955,6 +2059,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 var sawExternalConnectorOutput = false
                 var currentAssistantIdx = -1
                 var hallucinationRetries = 0
+                var enableAgentPrompted = false
                 val toolDelayMs = toolResultDelayMs
 
                 for (step in 0 until MAX_AGENT_STEPS) {
@@ -2091,6 +2196,23 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         allowedTools
                     ).distinctBy { it.tool + "\u0000" + it.args.toString() }
                     if (parsedCalls.isEmpty()) {
+                        if (!withShellAgent && !enableAgentPrompted) {
+                            val blockedAgentCalls = DeepSeekToolParser.extractToolCalls(
+                                rawResponse,
+                                DeepSeekToolParser.ALLOWED_TOOLS
+                            )
+                            if (blockedAgentCalls.isNotEmpty()) {
+                                enableAgentPrompted = true
+                                val toolName = blockedAgentCalls.first().tool
+                                currentAssistantIdx = assistantIdx
+                                messages[assistantIdx] = ensureCleanedWithoutToolMarkup(messages[assistantIdx])
+                                outgoing = buildEnableAgentSystemNotice(toolName)
+                                continue
+                            }
+                        }
+                        if (enableAgentPrompted && assistantIdx in messages.indices) {
+                            messages[assistantIdx] = ensureEnableAgentCard(messages[assistantIdx])
+                        }
                         if (rawResponse.trimStart().startsWith("[TOOL OUTPUT]") && hallucinationRetries < 1) {
                             hallucinationRetries++
                             currentAssistantIdx = assistantIdx
@@ -2100,6 +2222,21 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             )
                             outgoing = "[СИСТЕМА] Ты написал [TOOL OUTPUT] сам вместо вызова инструмента. " +
                                 "Вызови реальный инструмент через блок ```json:tool и остановись."
+                            continue
+                        }
+                        if (forceAutomationTools &&
+                            hallucinationRetries < 1 &&
+                            Regex("```json\\s*\\{[^`]*\"tool\"\\s*:\\s*\"automation\\.", RegexOption.IGNORE_CASE)
+                                .containsMatchIn(rawResponse)
+                        ) {
+                            hallucinationRetries++
+                            currentAssistantIdx = assistantIdx
+                            messages[assistantIdx] = messages[assistantIdx].copy(
+                                text = prefixText,
+                                blocks = prefixBlocks
+                            )
+                            outgoing = "[СИСТЕМА] Ты использовал ```json вместо ```json:tool — клиент не выполнил вызов. " +
+                                "Повтори вызов automation.* строго в блоке ```json:tool и остановись."
                             continue
                         }
                         break
@@ -2188,6 +2325,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         }
                         if (call.tool in DeepSeekToolParser.MEMORY_TOOLS) {
                             syncMemorySnapshot(memoryStore.snapshot())
+                        } else if (call.tool in DeepSeekToolParser.AUTOMATION_TOOLS) {
+                            refreshAutomations()
+                            if (result.ok && call.tool == "automation.create") {
+                                pendingAutomationPermissionCheck = true
+                            }
                         } else if (isExternalConnector) {
                             sawExternalConnectorOutput = true
                         }
@@ -3044,6 +3186,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         assistantIndex: Int,
         baseText: String = "",
         stripMarkup: Boolean = agentEnabled,
+        checkBlockedAgentTool: Boolean = false,
         block: suspend (onEvent: (DeepSeekChatEvent, DeepSeekChatSnapshot) -> Unit) -> Unit
     ) {
         activeJob?.cancel()
@@ -3062,10 +3205,49 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
         activeJob = viewModelScope.launch {
             var receivedAnyEvent = false
+            var lastRawResponse = ""
+            var blockedToolName: String? = null
             try {
                 block { event, snapshot ->
                     receivedAnyEvent = true
+                    if (event is DeepSeekChatEvent.Delta || event is DeepSeekChatEvent.Finished) {
+                        lastRawResponse = snapshot.responseText
+                    }
                     applyEvent(event, snapshot, userIndex, assistantIndex, baseText, stripAgentMarkup = stripMarkup)
+                }
+                if (checkBlockedAgentTool && !agentEnabled) {
+                    val blocked = DeepSeekToolParser.extractToolCalls(
+                        lastRawResponse,
+                        DeepSeekToolParser.ALLOWED_TOOLS
+                    )
+                    if (blocked.isNotEmpty()) {
+                        blockedToolName = blocked.first().tool
+                        messages.getOrNull(assistantIndex)?.let { msg ->
+                            messages[assistantIndex] = ensureCleanedWithoutToolMarkup(msg)
+                        }
+                        val activeSess = session
+                        if (activeSess != null) {
+                            sendReducedWithRecovery(
+                                initialSession = activeSess,
+                                prompt = buildEnableAgentSystemNotice(blockedToolName!!),
+                                refFileIds = emptyList(),
+                                thinkingEnabled = false,
+                                searchEnabled = false,
+                                onEvent = { event, snapshot ->
+                                    applyEvent(
+                                        event = event,
+                                        snapshot = snapshot,
+                                        userIndex = null,
+                                        assistantIndex = assistantIndex,
+                                        stripAgentMarkup = true
+                                    )
+                                }
+                            )
+                        }
+                        messages.getOrNull(assistantIndex)?.let { msg ->
+                            messages[assistantIndex] = ensureEnableAgentCard(msg, blockedToolName)
+                        }
+                    }
                 }
             } catch (_: CancellationException) {
                 if (messages.getOrNull(assistantIndex)?.messageId != null) {
@@ -3130,6 +3312,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 session = session?.copy(currentMessageId = event.responseMessageId)
             }
             is DeepSeekChatEvent.Delta -> {
+                if (snapshot.replacedByFilter && errorText == null) {
+                    errorText = AppI18n.s(
+                        "Сервер оборвал ответ и попытался заменить его заглушкой — сохранён уже полученный текст.",
+                        "The server cut off the reply and tried to replace it — keeping the text received so far."
+                    )
+                }
                 if (streamStartedAtMs == 0L && (snapshot.responseText.isNotEmpty() || snapshot.thinkingText.isNotEmpty())) {
                     streamStartedAtMs = System.currentTimeMillis()
                 }
@@ -3274,6 +3462,57 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }
             else -> Unit
         }
+    }
+
+    private fun buildEnableAgentSystemNotice(toolName: String): String =
+        "[СИСТЕМА] Вы не в режиме агента (вызов `$toolName` не выполнен). " +
+            "Кратко попроси пользователя включить режим агента через блок:\n" +
+            "```ui\n" +
+            """{"type":"enable_agent","title":"Включить режим агента?","text":"Нужен доступ к терминалу ($toolName) для выполнения задачи.","confirmLabel":"Включить","cancelLabel":"Отмена"}""" +
+            "\n```"
+
+    private fun ensureCleanedWithoutToolMarkup(msg: ChatMessage): ChatMessage {
+        val cleanedText = DeepSeekToolParser.stripMarkup(msg.text, isStreaming = false)
+        val cleanedBlocks = msg.blocks.flatMap { block ->
+            if (block.type == ChatBlockType.RESPONSE) {
+                val stripped = DeepSeekToolParser.stripMarkup(block.text, isStreaming = false)
+                ChatUiBlocks.splitIntoBlocks(stripped, isStreaming = false)
+            } else {
+                listOf(block)
+            }
+        }
+        return msg.copy(text = cleanedText, blocks = cleanedBlocks)
+    }
+
+    private fun ensureEnableAgentCard(msg: ChatMessage, toolName: String? = null): ChatMessage {
+        if (msg.uiBlocks.any { it.kind == UiBlockKind.ENABLE_AGENT } ||
+            msg.blocks.any { it.uiBlock?.kind == UiBlockKind.ENABLE_AGENT }
+        ) {
+            return msg
+        }
+        val body = if (!toolName.isNullOrBlank()) {
+            AppI18n.s(
+                "Нужен доступ к терминалу ($toolName) для выполнения задачи.",
+                "Terminal access ($toolName) is required to complete this task."
+            )
+        } else {
+            AppI18n.s(
+                "Нужен доступ к терминалу для выполнения задачи.",
+                "Terminal access is required to complete this task."
+            )
+        }
+        val card = com.example.deepseekclient.data.ChatUiBlock(
+            id = "ui_enable_agent_${msg.messageId ?: msg.hashCode()}",
+            kind = UiBlockKind.ENABLE_AGENT,
+            title = AppI18n.s("Включить режим агента?", "Enable agent mode?"),
+            body = body,
+            confirmLabel = AppI18n.s("Включить", "Enable"),
+            cancelLabel = AppI18n.s("Отмена", "Cancel")
+        )
+        return msg.copy(
+            uiBlocks = msg.uiBlocks + card,
+            blocks = msg.blocks + ChatStreamBlock(ChatBlockType.UI, "", uiBlock = card)
+        )
     }
 
     private fun mightContainAgentMarkup(text: String): Boolean =

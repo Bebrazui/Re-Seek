@@ -213,6 +213,61 @@ data class UsageMetrics(
 )
 
 @Composable
+private fun DrawerShortcutTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    count: Int,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val du = MaterialTheme.deepUpgrade
+    val shape = RoundedCornerShape(ThemeTokens.RadiusMd)
+    Surface(
+        shape = shape,
+        color = du.bgSurface,
+        border = if (highlighted) BorderStroke(1.dp, du.borderDefault) else BorderStroke(1.dp, du.borderSubtle),
+        modifier = modifier
+            .height(38.dp)
+            .clip(shape)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = du.textPrimary,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = title,
+                color = du.textPrimary,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (count > 0) {
+                Text(
+                    text = count.toString(),
+                    color = du.textMuted,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun ChatDrawerContent(
     sessions: List<ChatSession>,
     activeSessionId: String?,
@@ -227,6 +282,8 @@ fun ChatDrawerContent(
     onOpenWorkspaces: () -> Unit = {},
     skillsCount: Int = 0,
     onOpenSkills: () -> Unit = {},
+    automationsCount: Int = 0,
+    onOpenAutomations: () -> Unit = {},
     searchMatches: Map<String, ChatMessageSearchMatch> = emptyMap(),
     indexingSearch: Boolean = false,
     onSearchQueryChanged: (String) -> Unit = {},
@@ -403,208 +460,52 @@ fun ChatDrawerContent(
 
             Spacer(Modifier.height(8.dp))
 
-            Surface(
-                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
-                color = du.accentSoft,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
-                    .clickable(onClick = onOpenConnectors)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
-                            .background(du.bgSurface),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Connectors,
-                            contentDescription = null,
-                            tint = du.textPrimary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tr("Коннекторы", "Connectors"),
-                            color = du.textPrimary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = tr("Сервисы и инструменты", "Services and tools"),
-                            color = du.textMuted,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                    if (connectorsCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(du.textPrimary)
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = connectorsCount.toString(),
-                                color = du.bgPage,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = AppIcons.ExpandMore,
-                        contentDescription = null,
-                        tint = du.textMuted,
-                        modifier = Modifier.size(16.dp).rotate(-90f)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(6.dp))
-
             val activeWorkspaceName = remember(workspaces, activeWorkspaceId) {
                 workspaces.firstOrNull { it.id == activeWorkspaceId }?.name
             }
-            Surface(
-                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
-                color = if (activeWorkspaceId != null) du.accentSoft else du.bgSurface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
-                    .clickable(onClick = onOpenWorkspaces)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
-                            .background(if (activeWorkspaceId != null) du.bgSurface else du.bgSurfaceSub),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Folder,
-                            contentDescription = null,
-                            tint = du.textPrimary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tr("Пространства", "Workspaces"),
-                            color = du.textPrimary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = activeWorkspaceName ?: tr("Общее", "General"),
-                            color = du.textMuted,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (workspaces.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(du.bgSurfaceSub)
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = workspaces.size.toString(),
-                                color = du.textBody,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = AppIcons.ExpandMore,
-                        contentDescription = null,
-                        tint = du.textMuted,
-                        modifier = Modifier.size(16.dp).rotate(-90f)
+                    DrawerShortcutTile(
+                        icon = AppIcons.Connectors,
+                        title = tr("Коннекторы", "Connectors"),
+                        count = connectorsCount,
+                        highlighted = connectorsCount > 0,
+                        onClick = onOpenConnectors,
+                        modifier = Modifier.weight(1f)
+                    )
+                    DrawerShortcutTile(
+                        icon = AppIcons.Folder,
+                        title = activeWorkspaceName ?: tr("Пространства", "Workspaces"),
+                        count = workspaces.size,
+                        highlighted = activeWorkspaceId != null,
+                        onClick = onOpenWorkspaces,
+                        modifier = Modifier.weight(1f)
                     )
                 }
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            Surface(
-                shape = RoundedCornerShape(ThemeTokens.RadiusMd),
-                color = if (skillsCount > 0) du.accentSoft else du.bgSurface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
-                    .clickable(onClick = onOpenSkills)
-            ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
-                            .background(if (skillsCount > 0) du.bgSurface else du.bgSurfaceSub),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Code,
-                            contentDescription = null,
-                            tint = du.textPrimary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tr("Скиллы", "Skills"),
-                            color = du.textPrimary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = tr("Каталог инструкций", "Instruction catalog"),
-                            color = du.textMuted,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (skillsCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(du.bgSurfaceSub)
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = skillsCount.toString(),
-                                color = du.textBody,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = AppIcons.ExpandMore,
-                        contentDescription = null,
-                        tint = du.textMuted,
-                        modifier = Modifier.size(16.dp).rotate(-90f)
+                    DrawerShortcutTile(
+                        icon = AppIcons.Code,
+                        title = tr("Скиллы", "Skills"),
+                        count = skillsCount,
+                        highlighted = skillsCount > 0,
+                        onClick = onOpenSkills,
+                        modifier = Modifier.weight(1f)
+                    )
+                    DrawerShortcutTile(
+                        icon = AppIcons.History,
+                        title = tr("Автоматизации", "Automations"),
+                        count = automationsCount,
+                        highlighted = automationsCount > 0,
+                        onClick = onOpenAutomations,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -1083,6 +984,7 @@ fun DeepUpgradeComposer(
     onToggleAgent: () -> Unit,
     streaming: Boolean,
     streamStageLabel: String,
+    enabledSkills: List<com.example.deepseekclient.data.skills.SkillEntry> = emptyList(),
     onOpenLiveVoice: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit
@@ -1112,12 +1014,87 @@ fun DeepUpgradeComposer(
         else -> 0 // Live voice
     }
 
-    Box(
+    val slashQuery = remember(prompt) { com.example.deepseekclient.data.SlashCommands.detectActiveQuery(prompt) }
+    val slashSuggestions = remember(slashQuery, enabledSkills) {
+        if (slashQuery == null) emptyList()
+        else com.example.deepseekclient.data.SlashCommands.filterSuggestions(slashQuery, enabledSkills)
+    }
+    var promptFieldValue by remember {
+        mutableStateOf(
+            androidx.compose.ui.text.input.TextFieldValue(
+                text = prompt,
+                selection = androidx.compose.ui.text.TextRange(prompt.length)
+            )
+        )
+    }
+    if (promptFieldValue.text != prompt) {
+        promptFieldValue = androidx.compose.ui.text.input.TextFieldValue(
+            text = prompt,
+            selection = androidx.compose.ui.text.TextRange(prompt.length)
+        )
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom))
-            .padding(start = 14.dp, end = 14.dp, bottom = 12.dp, top = 6.dp)
+            .padding(start = 14.dp, end = 14.dp, bottom = 12.dp, top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        AnimatedVisibility(
+            visible = slashSuggestions.isNotEmpty() && !streaming,
+            enter = fadeIn(tween(140)) + expandVertically(tween(160)),
+            exit = fadeOut(tween(100)) + shrinkVertically(tween(120))
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 200.dp),
+                shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+                color = du.bgSurface,
+                border = BorderStroke(1.dp, du.borderDefault)
+            ) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    slashSuggestions.forEachIndexed { idx, item ->
+                        if (idx > 0) HorizontalDivider(color = du.borderSubtle)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onPromptChange(
+                                        com.example.deepseekclient.data.SlashCommands.applySuggestion(prompt, item.command)
+                                    )
+                                }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (item.isSkill) AppIcons.Code else AppIcons.History,
+                                contentDescription = null,
+                                tint = du.textMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = item.title,
+                                color = du.textPrimary,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = item.subtitle,
+                                color = du.textMuted,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
@@ -1221,8 +1198,11 @@ fun DeepUpgradeComposer(
                         )
                     }
                     BasicTextField(
-                        value = prompt,
-                        onValueChange = onPromptChange,
+                        value = promptFieldValue,
+                        onValueChange = { next ->
+                            promptFieldValue = next
+                            if (next.text != prompt) onPromptChange(next.text)
+                        },
                         maxLines = 6,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
                         cursorBrush = SolidColor(du.textPrimary),

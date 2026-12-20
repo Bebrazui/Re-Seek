@@ -188,6 +188,28 @@ internal fun ChatUiBlockCard(
                             )
                         }
                     }
+                    UiBlockKind.ENABLE_AGENT -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            UiCardAction(
+                                label = block.cancelLabel.ifBlank { tr("Отмена", "Cancel") },
+                                enabled = interactive,
+                                primary = false,
+                                icon = AppIcons.Close,
+                                onClick = { onAction(UiBlockAnswer.EnableAgent(accepted = false)) }
+                            )
+                            UiCardAction(
+                                label = block.confirmLabel.ifBlank { tr("Включить", "Enable") },
+                                enabled = interactive,
+                                primary = true,
+                                icon = AppIcons.Terminal,
+                                onClick = { onAction(UiBlockAnswer.EnableAgent(accepted = true)) }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -270,4 +292,5 @@ private fun uiBlockIcon(kind: UiBlockKind): ImageVector = when (kind) {
     UiBlockKind.CONFIRM -> AppIcons.AlertCircle
     UiBlockKind.CHOICE -> AppIcons.MoreDots
     UiBlockKind.INPUT -> AppIcons.Edit
+    UiBlockKind.ENABLE_AGENT -> AppIcons.Terminal
 }

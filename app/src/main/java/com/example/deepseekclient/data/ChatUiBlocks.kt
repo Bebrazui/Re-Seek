@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 
-enum class UiBlockKind { CONFIRM, CHOICE, INPUT }
+enum class UiBlockKind { CONFIRM, CHOICE, INPUT, ENABLE_AGENT }
 
 data class UiBlockOption(val label: String)
 
@@ -37,6 +37,7 @@ sealed interface UiBlockAnswer {
     data class Confirm(val accepted: Boolean) : UiBlockAnswer
     data class Choice(val label: String) : UiBlockAnswer
     data class Input(val text: String) : UiBlockAnswer
+    data class EnableAgent(val accepted: Boolean) : UiBlockAnswer
 }
 
 /** Parser for the compact ```ui JSON block protocol described by [promptSpec]. */
@@ -51,10 +52,10 @@ object ChatUiBlocks {
     private const val MAX_RAW_BLOCK_CHARS = 4096
 
     private val FENCE_RE = Regex(
-        "```[ \\t]*ui\\b[ \\t]*\\r?\\n?(.*?)```",
+        "(?:```[ \\t]*ui\\b[ \\t]*\\r?\\n?(.*?)```|<ui\\b[^>]*>\\s*(.*?)\\s*</ui>)",
         setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
     )
-    private val OPEN_FENCE_RE = Regex("```[ \\t]*ui\\b", RegexOption.IGNORE_CASE)
+    private val OPEN_FENCE_RE = Regex("(?:```[ \\t]*ui\\b|<ui\\b[^>]*>)", RegexOption.IGNORE_CASE)
     private val HTML_TAG_RE = Regex("<[^>]*>")
     private val URL_SCHEME_RE = Regex("(?i)\\b(?:https?|ftp|file|javascript|data):\\S+")
     private val CONTROL_RE = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]")
@@ -82,7 +83,7 @@ object ChatUiBlocks {
             }
             cursor = match.range.last + 1
             if (blocks.size >= MAX_BLOCKS) continue
-            val raw = match.groupValues[1].trim().take(MAX_RAW_BLOCK_CHARS)
+            val raw = extractMatchPayload(match).take(MAX_RAW_BLOCK_CHARS)
             if (raw.isEmpty()) continue
             parseBlocks(raw, blocks)
         }
@@ -119,7 +120,7 @@ object ChatUiBlocks {
             }
             cursor = match.range.last + 1
             if (parsedBlocks.size >= MAX_BLOCKS) continue
-            val raw = match.groupValues[1].trim().take(MAX_RAW_BLOCK_CHARS)
+            val raw = extractMatchPayload(match).take(MAX_RAW_BLOCK_CHARS)
             if (raw.isEmpty()) continue
             val before = parsedBlocks.size
             parseBlocks(raw, parsedBlocks, idOffset = idOffset)
@@ -154,6 +155,10 @@ object ChatUiBlocks {
                 val a = answer as? UiBlockAnswer.Input ?: return null
                 cleanInput(a.text).takeIf { it.isNotEmpty() }
             }
+            UiBlockKind.ENABLE_AGENT -> {
+                val a = answer as? UiBlockAnswer.EnableAgent ?: return null
+                if (!a.accepted) null else "Режим агента включён. Продолжай задачу."
+            }
         }
     }
 
@@ -168,6 +173,7 @@ object ChatUiBlocks {
         is UiBlockAnswer.Confirm -> if (answer.accepted) "" else "Отменено"
         is UiBlockAnswer.Choice -> answer.label
         is UiBlockAnswer.Input -> cleanInput(answer.text)
+        is UiBlockAnswer.EnableAgent -> if (answer.accepted) "Агент включён" else "Отменено"
     }
 
     /** Hides complete UI blocks and an in-progress trailing block while the answer is streaming. */
@@ -186,6 +192,9 @@ object ChatUiBlocks {
             .replace(Regex("\\n{3,}"), "\n\n")
             .trim()
     }
+
+    private fun extractMatchPayload(match: MatchResult): String =
+        match.groupValues[1].ifEmpty { match.groupValues.getOrElse(2) { "" } }.trim()
 
     private fun parseBlocks(raw: String, out: MutableList<ChatUiBlock>, idOffset: Int = 0) {
         for (json in parseJsonValues(raw)) {
@@ -223,6 +232,7 @@ object ChatUiBlocks {
             "confirm" -> UiBlockKind.CONFIRM
             "choice" -> UiBlockKind.CHOICE
             "input" -> UiBlockKind.INPUT
+            "enable_agent" -> UiBlockKind.ENABLE_AGENT
             else -> return null
         }
         val body = cleanText(target.opt("text") ?: target.opt("body") ?: target.opt("description"), MAX_BODY_CHARS, multiline = true)
@@ -234,7 +244,11 @@ object ChatUiBlocks {
         val placeholder = cleanText(target.opt("placeholder"), MAX_PLACEHOLDER_CHARS, multiline = false)
         val title = rawTitle.ifBlank {
             body.take(MAX_TITLE_CHARS).ifBlank {
-                if (kind == UiBlockKind.INPUT) placeholder.ifBlank { "Введите ответ" } else ""
+                when (kind) {
+                    UiBlockKind.INPUT -> placeholder.ifBlank { "Введите ответ" }
+                    UiBlockKind.ENABLE_AGENT -> "Включить режим агента?"
+                    else -> ""
+                }
             }
         }
         if (title.isBlank()) return null
@@ -286,6 +300,18 @@ object ChatUiBlocks {
                     body = if (rawTitle.isBlank()) "" else body,
                     placeholder = placeholder,
                     submitLabel = cleanText(target.opt("submitLabel") ?: target.opt("submit"), MAX_LABEL_CHARS, multiline = false)
+                )
+            }
+            UiBlockKind.ENABLE_AGENT -> {
+                val confirm = cleanText(target.opt("confirmLabel") ?: target.opt("confirm"), MAX_LABEL_CHARS, multiline = false)
+                val cancel = cleanText(target.opt("cancelLabel") ?: target.opt("cancel"), MAX_LABEL_CHARS, multiline = false)
+                ChatUiBlock(
+                    id = id,
+                    kind = kind,
+                    title = title,
+                    body = if (rawTitle.isBlank()) "" else body,
+                    confirmLabel = confirm.ifBlank { "Включить" },
+                    cancelLabel = cancel.ifBlank { "Отмена" }
                 )
             }
         }

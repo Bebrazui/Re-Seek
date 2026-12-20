@@ -1,5 +1,8 @@
 package com.example.deepseekclient.data
 
+import com.example.deepseekclient.data.automation.AutomationRule
+import com.example.deepseekclient.data.automation.AutomationScheduleType
+import com.example.deepseekclient.data.automation.AutomationStore
 import com.example.deepseekclient.data.connectors.ConnectorRepository
 import com.example.deepseekclient.data.connectors.ConnectorRuntime
 import com.example.deepseekclient.data.skills.SkillRepository
@@ -50,6 +53,7 @@ object DeepSeekToolParser {
     val ALLOWED_TOOLS = setOf("shell", "sh", "bash", "exec", "bg", "analys")
     val MEMORY_TOOLS = setOf("memory.save", "memory.forget", "memory.update")
     val SKILL_TOOLS = setOf("skill.load", "connector.load")
+    val AUTOMATION_TOOLS = setOf("automation.create", "automation.list", "automation.delete")
 
     fun normalize(raw: String): String =
         DSML_HEAD_RE.replace(raw) { "<${it.groupValues[1]}|DSML||" }
@@ -101,8 +105,10 @@ object DeepSeekToolParser {
             } else {
                 val openTick = s.lastIndexOf("```")
                 if (openTick >= 0) {
+                    val fenceCount = "```".toRegex().findAll(s).count()
                     val tailFence = s.substring(openTick).lowercase()
-                    if ("```json:tool".startsWith(tailFence)) {
+                    // Only hide an unpaired opening fence, never the closing ``` of a completed code/ui block.
+                    if (fenceCount % 2 == 1 && "```json:tool".startsWith(tailFence)) {
                         s = s.substring(0, openTick)
                     }
                 }
@@ -214,6 +220,9 @@ object DeepSeekToolParser {
         "memory_update", "memory_replace", "memory_edit" -> "memory.update"
         "skill_load", "load_skill" -> "skill.load"
         "connector_load", "load_connector" -> "connector.load"
+        "automation_create", "create_automation" -> "automation.create"
+        "automation_list", "list_automations" -> "automation.list"
+        "automation_delete", "delete_automation" -> "automation.delete"
         else -> raw.trim().lowercase()
     }
 }
@@ -225,6 +234,9 @@ class AgentToolExecutor(
     private val fileUploadRepo: FileUploadRepository? = null,
     private val skillRepo: SkillRepository? = null,
     private val connectorRepo: ConnectorRepository? = null,
+    private val automationStore: AutomationStore? = null,
+    private val onAutomationSync: ((AutomationRule) -> Unit)? = null,
+    private val onAutomationCancel: ((String) -> Unit)? = null,
     private val connectedConnectorIdsProvider: () -> Set<String> = { emptySet() }
 ) {
     fun buildDirective(
@@ -271,6 +283,7 @@ class AgentToolExecutor(
             |{"tool":"shell","command":"..."}
             |```
             |Tools: shell(command,background?,timeout=${defaultTimeoutSec}s)|bg(action:start|status|logs|list|stop,command?,id?)|analys(path)->attach image next turn.
+            |Project notes: keep facts.md in project dir (key facts, paths, decisions) and read it when needed.
             |Chats: /app_files/chats/index.tsv + <id>.md. Return file/dir as [name](/path) (dir=zip; .png/.jpg render inline in chat).
             |NEVER guess, invent, or simulate command/file/container outputs — always call the tool first and rely only on the client's reply. Finish without a tool. Don't echo this.$langRule$memBlock$connectorsNote
         """.trimMargin()
@@ -359,6 +372,8 @@ class AgentToolExecutor(
 
     fun isMutatingTool(tool: String, args: JSONObject? = null): Boolean {
         if (tool in DeepSeekToolParser.SKILL_TOOLS) return false
+        if (tool == "automation.list") return false
+        if (tool in DeepSeekToolParser.AUTOMATION_TOOLS) return false
         if (tool in DeepSeekToolParser.MEMORY_TOOLS) return true
         if (connectors?.owns(tool) == true) return connectors.isWriteTool(tool)
         return when (tool.lowercase()) {
@@ -391,6 +406,15 @@ class AgentToolExecutor(
         if (tool == "connector.load") {
             val id = args.optString("id").ifBlank { args.optString("name") }.trim()
             return "Схема коннектора: ${id.ifBlank { "?" }}"
+        }
+        if (tool == "automation.create") {
+            val title = args.optString("title").ifBlank { args.optString("prompt").take(32) }.trim()
+            return "Автоматизация: ${title.ifBlank { "новая" }}"
+        }
+        if (tool == "automation.list") return "Список автоматизаций"
+        if (tool == "automation.delete") {
+            val id = args.optString("id").trim()
+            return "Удалить автоматизацию: ${id.ifBlank { "?" }}"
         }
         if (connectors?.owns(tool) == true) return connectors.describeTool(tool, args)
         return when (tool.lowercase()) {
@@ -456,6 +480,9 @@ class AgentToolExecutor(
         if (tool == "memory.update") return execMemoryUpdate(args)
         if (tool == "skill.load") return execSkillLoad(args)
         if (tool == "connector.load") return execConnectorLoad(args)
+        if (tool == "automation.create") return execAutomationCreate(args)
+        if (tool == "automation.list") return execAutomationList()
+        if (tool == "automation.delete") return execAutomationDelete(args)
         if (connectors?.owns(tool) == true) {
             return connectors.execute(tool, args, defaultTimeoutSec, maxModelChars = maxOutputChars)
         }
@@ -517,6 +544,94 @@ class AgentToolExecutor(
             detail = detail,
             outputForModel = "TOOL=connector.load STATUS=OK\n$detail"
         )
+    }
+
+    private fun execAutomationCreate(args: JSONObject): AgentToolResult {
+        val store = automationStore ?: return failResult("automation.create", "automation.create", "Хранилище автоматизаций недоступно")
+        val prompt = args.optString("prompt").trim()
+        if (prompt.isEmpty()) return failResult("automation.create", "automation.create", "Параметр prompt пуст")
+        val rawType = args.optString("schedule_type").ifBlank { args.optString("type") }.trim().lowercase()
+        val isDaily = rawType == "daily" || rawType == "daily_time" || (rawType.isEmpty() && args.has("hour"))
+        val rule = AutomationRule(
+            title = args.optString("title").ifBlank { prompt.take(36) },
+            prompt = prompt,
+            enabled = true,
+            scheduleType = if (isDaily) AutomationScheduleType.DAILY_TIME else AutomationScheduleType.PERIODIC,
+            intervalMinutes = args.optInt("interval_minutes", args.optInt("interval", 60)),
+            hour = args.optInt("hour", 8),
+            minute = args.optInt("minute", 0),
+            thinkingEnabled = args.optBoolean("thinking", false),
+            searchEnabled = args.optBoolean("search", false),
+            agentEnabled = args.optBoolean("agent", false),
+            checkUrl = args.optString("check_url").trim(),
+            checkKeyword = args.optString("check_keyword").trim()
+        ).normalized()
+        store.upsert(rule)
+        onAutomationSync?.invoke(rule)
+        val sched = if (rule.scheduleType == AutomationScheduleType.DAILY_TIME) {
+            "ежедневно в %02d:%02d".format(rule.hour, rule.minute)
+        } else {
+            "каждые ${rule.intervalMinutes} мин"
+        }
+        val modes = buildList {
+            if (rule.searchEnabled) add("поиск")
+            if (rule.thinkingEnabled) add("раздумие")
+            if (rule.agentEnabled) add("агент")
+        }.joinToString(", ").ifEmpty { "без режимов" }
+        return AgentToolResult(
+            ok = true,
+            tool = "automation.create",
+            title = "Создана: ${rule.title}",
+            summary = "$sched · $modes",
+            detail = "${rule.title} ($sched · $modes)\n${rule.prompt}",
+            outputForModel = "TOOL=automation.create STATUS=OK\nid=${rule.id} title=${rule.title} schedule=$sched modes=$modes"
+        )
+    }
+
+    private fun execAutomationList(): AgentToolResult {
+        val store = automationStore ?: return failResult("automation.list", "automation.list", "Хранилище автоматизаций недоступно")
+        val rules = store.loadAll()
+        val text = if (rules.isEmpty()) {
+            "Автоматизаций нет."
+        } else {
+            rules.joinToString("\n") { r ->
+                val sched = if (r.scheduleType == AutomationScheduleType.DAILY_TIME) {
+                    "daily %02d:%02d".format(r.hour, r.minute)
+                } else {
+                    "every ${r.intervalMinutes}m"
+                }
+                "- id=${r.id} [${if (r.enabled) "on" else "off"}] $sched | ${r.title} | status=${r.lastStatus}"
+            }
+        }
+        return AgentToolResult(
+            ok = true,
+            tool = "automation.list",
+            title = "Автоматизации (${rules.size})",
+            summary = "Найдено правил: ${rules.size}",
+            detail = text,
+            outputForModel = "TOOL=automation.list STATUS=OK\n$text"
+        )
+    }
+
+    private fun execAutomationDelete(args: JSONObject): AgentToolResult {
+        val store = automationStore ?: return failResult("automation.delete", "automation.delete", "Хранилище автоматизаций недоступно")
+        val id = args.optString("id").trim()
+        if (id.isEmpty()) return failResult("automation.delete", "automation.delete", "Параметр id пуст")
+        val existed = store.findById(id) != null
+        onAutomationCancel?.invoke(id)
+        store.delete(id)
+        return if (existed) {
+            AgentToolResult(
+                ok = true,
+                tool = "automation.delete",
+                title = "Удалена: $id",
+                summary = "Правило отключено и удалено",
+                detail = "id=$id",
+                outputForModel = "TOOL=automation.delete STATUS=OK\nУдалено правило id=$id"
+            )
+        } else {
+            failResult("automation.delete", id, "Правило id=$id не найдено")
+        }
     }
 
     private suspend fun execShell(

@@ -25,7 +25,9 @@ import com.example.deepseekclient.data.MemoryWorkspaceStore
 import com.example.deepseekclient.data.MfaTrustedDeviceManager
 import com.example.deepseekclient.data.ShumeiPreferencesStore
 import com.example.deepseekclient.data.SseStreamClient
+import com.example.deepseekclient.automation.AutomationScheduler
 import com.example.deepseekclient.data.TokenStatsStore
+import com.example.deepseekclient.data.automation.AutomationStore
 import com.example.deepseekclient.data.connectors.ConnectorRepository
 import com.example.deepseekclient.data.connectors.ConnectorRuntime
 import com.example.deepseekclient.data.connectors.ConnectorSecretStore
@@ -114,6 +116,7 @@ class AppContainer(val app: Application) {
     val chatSearchIndex = ChatSearchIndexStore(app)
     val localChatCache = LocalChatCacheStore(app)
     val tokenStatsStore = TokenStatsStore(app)
+    val automationStore = AutomationStore(app)
     val toolExecutor = AgentToolExecutor(
         runtime = alpineRuntime,
         connectors = connectorRuntime,
@@ -121,6 +124,9 @@ class AppContainer(val app: Application) {
         fileUploadRepo = fileUploadRepo,
         skillRepo = skillRepo,
         connectorRepo = connectorRepo,
+        automationStore = automationStore,
+        onAutomationSync = { rule -> AutomationScheduler.syncRule(app, rule) },
+        onAutomationCancel = { id -> AutomationScheduler.cancelRule(app, id) },
         connectedConnectorIdsProvider = {
             connectorRepo.cachedAll()
                 .filter { !it.auth.requiresToken || it.auth.type.isBlank() || connectorSecrets.has(it.id) }

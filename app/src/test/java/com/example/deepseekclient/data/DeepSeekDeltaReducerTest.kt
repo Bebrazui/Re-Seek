@@ -190,6 +190,82 @@ class DeepSeekDeltaReducerTest {
         assertEquals("Ответ", msgBlocks[3].text)
     }
 
+    @Test fun preservesStreamedDraftWhenServerReplacesWithScopeRefusal() {
+        val reducer = DeepSeekDeltaReducer()
+        val draft = "Этот вопрос относится к сложной исторической и политической теме, которую обсуждают по-разному."
+        assertTrue(reducer.apply(delta("response/fragments", "APPEND", """[{"type":"RESPONSE","id":1,"content":"$draft"}]""")))
+        assertTrue(
+            reducer.apply(
+                delta(
+                    "response/fragments/-1/content",
+                    "SET",
+                    "\"Sorry, that's beyond my current scope. Let's talk about something else.\""
+                )
+            )
+        )
+        val snap = reducer.snapshot()
+        assertEquals(draft, snap.responseText)
+        assertTrue(snap.replacedByFilter)
+        assertEquals(
+            "Sorry, that's beyond my current scope. Let's talk about something else.",
+            snap.filterNotice
+        )
+    }
+
+    @Test fun preservesStreamedDraftWhenServerWipesFragmentsBeforeRefusal() {
+        val reducer = DeepSeekDeltaReducer()
+        val draft = "Начало развернутого ответа, которое уже успело прилететь на клиент в реальном времени."
+        assertTrue(reducer.apply(delta("response/fragments", "APPEND", """[{"type":"RESPONSE","id":1,"content":"$draft"}]""")))
+        assertTrue(reducer.apply(delta("response/fragments", "SET", """[]""")))
+        assertTrue(
+            reducer.apply(
+                delta(
+                    "response/fragments",
+                    "APPEND",
+                    """[{"type":"RESPONSE","id":2,"content":"Sorry, that's beyond my current scope. Let's talk about something else."}]"""
+                )
+            )
+        )
+        val snap = reducer.snapshot()
+        assertEquals(draft, snap.responseText)
+        assertTrue(snap.replacedByFilter)
+    }
+
+    @Test fun keepsDirectInitialRefusalWhenNoPriorDraftExists() {
+        val reducer = DeepSeekDeltaReducer()
+        val refusal = "Sorry, that's beyond my current scope. Let's talk about something else."
+        assertTrue(reducer.apply(delta("response/fragments", "APPEND", """[{"type":"RESPONSE","id":1,"content":"$refusal"}]""")))
+        val snap = reducer.snapshot()
+        assertEquals(refusal, snap.responseText)
+        assertFalse(snap.replacedByFilter)
+    }
+
+    @Test fun inheritsAppendWhenContentPathRepeatsWithoutOperation() {
+        val reducer = DeepSeekDeltaReducer()
+        val frames = listOf(
+            DeepSeekChatEvent.Delta("response/fragments", "APPEND", JSONArray().put(JSONObject("""{"type":"RESPONSE","id":1,"content":"Начало "}"""))),
+            DeepSeekChatEvent.Delta("response/fragments/-1/content", "APPEND", "середина "),
+            // Path repeated with omitted `o` must inherit APPEND, not reset to SET and wipe prior text.
+            DeepSeekChatEvent.Delta("response/fragments/-1/content", null, "отношения"),
+            DeepSeekChatEvent.Delta(null, null, " [citation:8]."),
+            DeepSeekChatEvent.Delta("response/status", null, "FINISHED")
+        )
+        frames.forEach { assertTrue(reducer.apply(it)) }
+        val snap = reducer.snapshot()
+        assertEquals("Начало середина отношения [citation:8].", snap.responseText)
+        assertEquals("FINISHED", snap.responseStatus)
+    }
+
+    @Test fun inheritsAppendInsideBatchWhenPathRepeatsWithoutOperation() {
+        val reducer = DeepSeekDeltaReducer()
+        assertTrue(reducer.apply(delta("response/fragments", "APPEND", """[{"type":"RESPONSE","id":1,"content":""}]""")))
+        val commands = JSONArray()
+            .put(JSONObject("""{"p":"0/content","o":"APPEND","v":"Первая "}"""))
+            .put(JSONObject("""{"p":"0/content","v":"вторая"}"""))
+        assertTrue(reducer.apply(DeepSeekChatEvent.Delta("response/fragments", "BATCH", commands)))
+        assertEquals("Первая вторая", reducer.snapshot().responseText)
+    }
+
     private fun delta(path: String, operation: String, jsonValue: String): DeepSeekChatEvent.Delta =
         DeepSeekChatEvent.Delta(path, operation, JSONObject("""{"value":$jsonValue}""").get("value"))
 }

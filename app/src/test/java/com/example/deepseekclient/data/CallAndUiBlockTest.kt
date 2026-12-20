@@ -100,4 +100,72 @@ class CallAndUiBlockTest {
         assertEquals(UiBlockKind.CONFIRM, blocks[3].uiBlock?.kind)
         assertEquals(UiBlockKind.INPUT, blocks[5].uiBlock?.kind)
     }
+
+    @Test
+    fun enableAgentBlockParsesAndResolvesCorrectly() {
+        val raw = """
+            Для этой задачи нужен терминал.
+            ```ui
+            {"type":"enable_agent","text":"Включить доступ к Alpine?"}
+            ```
+        """.trimIndent()
+        val extraction = ChatUiBlocks.extract(raw)
+        assertEquals(1, extraction.blocks.size)
+        val block = extraction.blocks.single()
+        assertEquals(UiBlockKind.ENABLE_AGENT, block.kind)
+        assertEquals("Включить", block.confirmLabel)
+        assertEquals("Отмена", block.cancelLabel)
+        assertEquals(
+            "Режим агента включён. Продолжай задачу.",
+            ChatUiBlocks.promptFor(block, UiBlockAnswer.EnableAgent(accepted = true))
+        )
+        assertEquals(null, ChatUiBlocks.promptFor(block, UiBlockAnswer.EnableAgent(accepted = false)))
+        assertEquals("Агент включён", ChatUiBlocks.displayAnswer(UiBlockAnswer.EnableAgent(accepted = true)))
+    }
+
+    @Test
+    fun parsesXmlUiTagVariantAndStripsRawJson() {
+        val raw = """
+            <ui>
+            {"type":"enable_agent","title":"Включить режим агента?","text":"Нужен доступ к терминалу (shell) для осмотра контейнера.","confirmLabel":"Включить","cancelLabel":"Отмена"}
+            </ui>
+        """.trimIndent()
+        val extraction = ChatUiBlocks.extract(raw)
+        assertEquals("", extraction.visibleText)
+        assertEquals(1, extraction.blocks.size)
+        val block = extraction.blocks.single()
+        assertEquals(UiBlockKind.ENABLE_AGENT, block.kind)
+        assertEquals("Нужен доступ к терминалу (shell) для осмотра контейнера.", block.body)
+        assertEquals("", ChatUiBlocks.stripForStreaming("<ui>\n{\"type\":\"enable_agent\""))
+    }
+
+    @Test
+    fun streamingToolMarkupStripperKeepsClosingFenceOfUiBlock() {
+        val raw = "```ui\n{\"type\":\"choice\",\"title\":\"Тип?\",\"options\":[\"A\",\"B\"]}\n```"
+        val stripped = DeepSeekToolParser.stripMarkup(raw, isStreaming = true)
+        assertEquals(raw, stripped)
+        val blocks = ChatUiBlocks.splitIntoBlocks(stripped, isStreaming = true)
+        assertEquals(1, blocks.size)
+        assertEquals(UiBlockKind.CHOICE, blocks.single().uiBlock?.kind)
+    }
+
+    @Test
+    fun strictParserRequiresJsonToolFenceForAutomation() {
+        val plainJson = """
+            ```json
+            {"tool":"automation.create","title":"Тест","prompt":"Напомни","schedule_type":"periodic","interval_minutes":60}
+            ```
+        """.trimIndent()
+        assertEquals(0, DeepSeekToolParser.extractToolCalls(plainJson, DeepSeekToolParser.AUTOMATION_TOOLS).size)
+
+        val validToolFence = """
+            ```json:tool
+            {"tool":"automation.create","title":"Тест","prompt":"Напомни","schedule_type":"periodic","interval_minutes":60}
+            ```
+        """.trimIndent()
+        val calls = DeepSeekToolParser.extractToolCalls(validToolFence, DeepSeekToolParser.AUTOMATION_TOOLS)
+        assertEquals(1, calls.size)
+        assertEquals("automation.create", calls.single().tool)
+        assertEquals("", DeepSeekToolParser.stripMarkup(validToolFence, isStreaming = false))
+    }
 }

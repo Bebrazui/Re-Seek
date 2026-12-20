@@ -21,6 +21,8 @@ private val DIRECTIVE_PREFIXES = listOf(
     "[CONNECTORS]",
     "[SKILLS]",
     "[SKILL INSTALL]",
+    "[SKILL ",
+    "[AUTOMATION]",
     "[РАБОЧЕЕ ПРОСТРАНСТВО:",
     "[WS:",
     "[ДОЛГОВРЕМЕННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ]",
@@ -74,6 +76,14 @@ object ChatHistoryMapper {
                 if (researchTurn != null) {
                     pendingResearchTurn = researchTurn
                     pendingToolTurnMerge = false
+                    continue
+                }
+
+                val trimmedUser = item.content.trimStart()
+                if (trimmedUser.startsWith("[СИСТЕМА] Вы не в режиме агента") ||
+                    trimmedUser.startsWith("[СИСТЕМА] Ты использовал ```json")
+                ) {
+                    pendingToolTurnMerge = true
                     continue
                 }
 

@@ -9,18 +9,79 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
     private val state = JSONObject(initialState.toString())
     private var inheritedPath = ""
     private var inheritedOperation = "SET"
+    private var filterLocked = false
+    private var filterNotice: String? = null
 
     @Synchronized
     fun apply(delta: DeepSeekChatEvent.Delta): Boolean {
         val path = delta.path ?: inheritedPath
         val operation = when {
             delta.operation != null -> delta.operation
-            delta.path != null -> "SET"
+            !isAppendablePath(path) -> "SET"
             else -> inheritedOperation
         }
         inheritedPath = path
-        inheritedOperation = operation
-        return applyCommand(state, path, operation, delta.value)
+        if (delta.operation != null) inheritedOperation = delta.operation
+
+        if (filterLocked) {
+            if (isResponseContentPath(path)) {
+                val incoming = extractRawIncomingText(delta.value)
+                if (filterNotice == null && incoming.isNotBlank() && isCannedScopeRefusal(incoming)) {
+                    filterNotice = incoming.trim()
+                }
+                return true
+            }
+            return applyCommand(state, path, operation, delta.value)
+        }
+
+        val shouldGuard = operation != "APPEND" && isGuardedResponsePath(path)
+        if (!shouldGuard) {
+            return applyCommand(state, path, operation, delta.value)
+        }
+
+        val prevResponseObj = state.optJSONObject("response")
+        val prevFragments = prevResponseObj?.optJSONArray("fragments")
+        val prevExtracted = if (prevFragments != null) extractFragments(prevFragments) else null
+        val prevLen = (prevExtracted?.responseText?.length ?: 0) + (prevExtracted?.thinkingText?.length ?: 0)
+        val prevBackup = if (prevResponseObj != null && prevLen >= MIN_PRESERVE_ON_REFUSAL_CHARS) {
+            prevResponseObj.toString()
+        } else {
+            null
+        }
+
+        val applied = applyCommand(state, path, operation, delta.value)
+        if (!applied || prevBackup == null) return applied
+
+        val nextResponseObj = state.optJSONObject("response")
+        val nextFragments = nextResponseObj?.optJSONArray("fragments")
+        val nextExtracted = if (nextFragments != null) extractFragments(nextFragments) else ExtractedFragments("", "", "")
+        val nextText = nextExtracted.responseText
+        val nextLen = nextText.length + nextExtracted.thinkingText.length
+        val nextStatus = nextResponseObj?.optString("status").orEmpty()
+        val wipedToEmpty = prevLen >= MIN_PRESERVE_ON_WIPE_CHARS && nextLen == 0
+        val replacedWithRefusal = isCannedScopeRefusal(nextText) &&
+            (nextExtracted.responseText != prevExtracted?.responseText)
+        val contentFilterStatus = nextStatus.equals("CONTENT_FILTER", ignoreCase = true) && nextLen < prevLen
+
+        if (wipedToEmpty || replacedWithRefusal || contentFilterStatus) {
+            state.put("response", JSONObject(prevBackup))
+            filterLocked = true
+            filterNotice = nextText.trim().takeIf { it.isNotBlank() && isCannedScopeRefusal(it) }
+            runCatching {
+                android.util.Log.w(
+                    "DeepSeekDelta",
+                    "filterLocked path=$path op=$operation prevLen=$prevLen nextLen=$nextLen status=$nextStatus"
+                )
+            }
+        } else if (nextLen + 20 <= prevLen && isResponseContentPath(path)) {
+            runCatching {
+                android.util.Log.w(
+                    "DeepSeekDelta",
+                    "content shrunk path=$path op=$operation rawOp=${delta.operation ?: "null"} prevLen=$prevLen nextLen=$nextLen"
+                )
+            }
+        }
+        return applied
     }
 
     @Synchronized
@@ -40,11 +101,60 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
             responseStatus = status,
             tokenStats = stats,
             blocks = extracted.blocks,
-            citations = extracted.citations
+            citations = extracted.citations,
+            replacedByFilter = filterLocked,
+            filterNotice = filterNotice
         )
     }
 
+    private fun isGuardedResponsePath(path: String): Boolean =
+        path.isEmpty() ||
+            path == "response" ||
+            path.startsWith("response/fragments") ||
+            path == "response/status"
+
+    private fun isResponseContentPath(path: String): Boolean =
+        path.isEmpty() || path == "response" || path.startsWith("response/fragments")
+
+    // Matches APK j9d.s / aad.H: omitted `o` inherits APPEND on appendable paths instead of resetting to SET.
+    private fun isAppendablePath(path: String): Boolean =
+        path == "response/fragments" ||
+            path == "fragments" ||
+            path.endsWith("/content") ||
+            path.endsWith("/extra_search_providers") ||
+            path.endsWith("/tips")
+
+    private fun extractRawIncomingText(value: Any): String = when (value) {
+        is String -> value
+        is JSONObject -> value.optString("content")
+        is JSONArray -> buildString {
+            for (i in 0 until value.length()) {
+                val item = value.optJSONObject(i) ?: continue
+                append(item.optString("content"))
+            }
+        }
+        else -> ""
+    }
+
     companion object {
+        private const val MIN_PRESERVE_ON_REFUSAL_CHARS = 10
+        private const val MIN_PRESERVE_ON_WIPE_CHARS = 20
+        private val CANNED_REFUSAL_SNIPPETS = listOf(
+            "beyond my current scope",
+            "let's talk about something else",
+            "that's beyond my current scope",
+            "cannot discuss this topic",
+            "这个问题我暂时无法回答",
+            "超出我当前的能力范围",
+            "我们聊点别的吧"
+        )
+
+        fun isCannedScopeRefusal(text: String): Boolean {
+            val cleaned = text.trim().lowercase()
+            if (cleaned.isEmpty() || cleaned.length > 260) return false
+            return CANNED_REFUSAL_SNIPPETS.any { cleaned.contains(it) }
+        }
+
         fun newResponseState(): JSONObject = JSONObject().put("response", JSONObject().put("fragments", JSONArray()))
 
         internal data class ExtractedFragments(
@@ -227,13 +337,13 @@ class DeepSeekDeltaReducer(initialState: JSONObject = newResponseState()) {
             val hasPath = command.has("p") && !command.isNull("p")
             val hasOp = command.has("o") && !command.isNull("o")
             if (hasPath) inheritedPath = command.getString("p")
-            inheritedOperation = when {
-                hasOp -> command.getString("o")
-                hasPath -> "SET"
+            val commandOp = when {
+                hasOp -> command.getString("o").also { inheritedOperation = it }
+                hasPath && !isAppendablePath(inheritedPath) -> "SET"
                 else -> inheritedOperation
             }
             if (!command.has("v")) return false
-            if (!applyCommand(target, inheritedPath, inheritedOperation, command.get("v"))) allApplied = false
+            if (!applyCommand(target, inheritedPath, commandOp, command.get("v"))) allApplied = false
         }
         return allApplied
     }
@@ -380,5 +490,7 @@ data class DeepSeekChatSnapshot(
     val responseStatus: String? = null,
     val tokenStats: TokenUsageStats = TokenUsageStats(),
     val blocks: List<ChatStreamBlock> = emptyList(),
-    val citations: List<SearchCitation> = emptyList()
+    val citations: List<SearchCitation> = emptyList(),
+    val replacedByFilter: Boolean = false,
+    val filterNotice: String? = null
 )

@@ -126,6 +126,7 @@ fun ChatScreen(
     var showConnectorsPage by remember { mutableStateOf(false) }
     var showWorkspacesPage by remember { mutableStateOf(false) }
     var showSkillsPage by remember { mutableStateOf(false) }
+    var showAutomationsPage by remember { mutableStateOf(false) }
     var showManualIdDialog by remember { mutableStateOf(false) }
     var showDeleteAllDialog by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
@@ -139,6 +140,35 @@ fun ChatScreen(
         contract = ActivityResultContracts.PickMultipleVisualMedia(10)
     ) { uris ->
         if (uris.isNotEmpty()) viewModel.attachUris(uris)
+    }
+
+    val requestPostNotifications = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Permission result handled naturally by system check on next run. */ }
+
+    LaunchedEffect(viewModel.pendingAutomationPermissionCheck) {
+        if (!viewModel.pendingAutomationPermissionCheck) return@LaunchedEffect
+        viewModel.consumeAutomationPermissionCheck()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                requestPostNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (!com.example.deepseekclient.automation.AutomationScheduler.canScheduleExactAlarms(context) &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+        ) {
+            runCatching {
+                val intent = android.content.Intent(
+                    android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    android.net.Uri.parse("package:${context.packageName}")
+                )
+                context.startActivity(intent)
+            }
+        }
     }
 
     val pickSystemFiles = rememberLauncherForActivityResult(
@@ -324,6 +354,7 @@ fun ChatScreen(
         !showConnectorsPage &&
         !showWorkspacesPage &&
         !showSkillsPage &&
+        !showAutomationsPage &&
         !viewModel.liveState.active &&
         !showMoreMenu &&
         !showManualIdDialog &&
@@ -353,6 +384,9 @@ fun ChatScreen(
     }
     BackHandler(enabled = showSkillsPage) {
         showSkillsPage = false
+    }
+    BackHandler(enabled = showAutomationsPage) {
+        showAutomationsPage = false
     }
     BackHandler(enabled = viewModel.liveState.active) {
         viewModel.stopLiveMode()
@@ -407,6 +441,12 @@ fun ChatScreen(
                     scope.launch { drawerState.close() }
                     viewModel.refreshSkills()
                     showSkillsPage = true
+                },
+                automationsCount = viewModel.automationRules.count { it.enabled },
+                onOpenAutomations = {
+                    scope.launch { drawerState.close() }
+                    viewModel.refreshAutomations()
+                    showAutomationsPage = true
                 },
                 searchMatches = viewModel.searchMatches,
                 indexingSearch = viewModel.indexingSearch,
@@ -892,6 +932,7 @@ fun ChatScreen(
             exit = fadeOut(tween(180, easing = settingsEase)) +
                 slideOutVertically(tween(200, easing = settingsEase)) { it / 10 }
         ) {
+            LaunchedEffect(Unit) { viewModel.refreshAutomations() }
             DeepUpgradeSettingsScreen(
                 initialAutoApprove = viewModel.autoApproveCommands,
                 initialAutoExpandThinking = viewModel.autoExpandThinking,
@@ -1033,6 +1074,31 @@ fun ChatScreen(
                 onAddSkill = viewModel::addCustomSkill,
                 onRemoveCustom = viewModel::removeCustomSkill,
                 onDismiss = { showSkillsPage = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showAutomationsPage,
+            enter = fadeIn(tween(200, easing = settingsEase)) +
+                slideInVertically(tween(240, easing = settingsEase)) { it / 12 },
+            exit = fadeOut(tween(160, easing = settingsEase)) +
+                slideOutVertically(tween(200, easing = settingsEase)) { it / 12 }
+        ) {
+            AutomationsScreen(
+                rules = viewModel.automationRules,
+                onUpsert = viewModel::upsertAutomation,
+                onToggle = viewModel::toggleAutomation,
+                onRunNow = viewModel::runAutomationNow,
+                onDelete = viewModel::deleteAutomation,
+                onOpenSession = { sessionId ->
+                    showAutomationsPage = false
+                    viewModel.loadSessionHistory(sessionId)
+                },
+                onCreateInChat = {
+                    showAutomationsPage = false
+                    viewModel.startAutomationInChat()
+                },
+                onDismiss = { showAutomationsPage = false }
             )
         }
 
@@ -1183,6 +1249,7 @@ private fun ChatComposerSlot(
         onToggleAgent = viewModel::toggleAgentMode,
         streaming = viewModel.streaming,
         streamStageLabel = viewModel.currentStreamStageLabel(),
+        enabledSkills = viewModel.enabledSkillsList,
         onOpenLiveVoice = onOpenLiveVoice,
         onSend = viewModel::sendPrompt,
         onStop = viewModel::stopCurrentStream

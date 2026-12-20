@@ -110,6 +110,14 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(AssistOverlayActivity.EXTRA_OPEN_SESSION_ID)
             viewModel.loadSessionHistory(openSessionId)
         }
+        val uri = intent?.data
+        if (uri?.scheme == "reseek" && uri.host == "run") {
+            val taskId = uri.getQueryParameter("task")?.trim()
+            if (!taskId.isNullOrBlank()) {
+                intent.data = null
+                viewModel.runAutomationNow(taskId)
+            }
+        }
         val action = intent?.getStringExtra(ReSeekWidgetActions.EXTRA_ACTION) ?: return
         intent.removeExtra(ReSeekWidgetActions.EXTRA_ACTION)
         viewModel.handleWidgetAction(action)

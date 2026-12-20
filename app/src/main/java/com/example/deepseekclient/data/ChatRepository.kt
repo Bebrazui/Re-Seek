@@ -307,10 +307,12 @@ class ChatRepository(
     ) {
         var lastDeltaEmitNs = 0L
         var pendingDelta: DeepSeekChatEvent.Delta? = null
+        var sawFinished = false
 
         fun emit(event: DeepSeekChatEvent, nowNs: Long) {
             pendingDelta = null
             lastDeltaEmitNs = if (event is DeepSeekChatEvent.Delta) nowNs else 0L
+            if (event is DeepSeekChatEvent.Finished) sawFinished = true
             onEvent(event, reducer.snapshot())
         }
 
@@ -328,6 +330,9 @@ class ChatRepository(
                 } else {
                     emit(event, System.nanoTime())
                 }
+            }
+            if (!sawFinished) {
+                emit(DeepSeekChatEvent.Finished, System.nanoTime())
             }
         } finally {
             pendingDelta?.let { event ->
