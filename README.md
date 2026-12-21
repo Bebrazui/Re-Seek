@@ -37,9 +37,15 @@ Native Android client for DeepSeek in Kotlin and Jetpack Compose — built direc
 
 ## Screenshots
 
-| Chat & Composer | Attachments Sheet | Connectors Catalog | Settings & Controls |
-| :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/chat.png" width="210" alt="Chat screen with ASCII backdrop"/> | <img src="docs/screenshots/attachments.png" width="210" alt="Attachments menu"/> | <img src="docs/screenshots/connectors.png" width="210" alt="Declarative connectors catalog"/> | <img src="docs/screenshots/settings.png" width="210" alt="Settings screen"/> |
+| Chat & Composer | Attachments Sheet | Connectors Catalog |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/chat.png" width="250" alt="Chat screen with ASCII backdrop"/> | <img src="docs/screenshots/attachments.png" width="250" alt="Attachments menu"/> | <img src="docs/screenshots/connectors.png" width="250" alt="Declarative connectors catalog"/> |
+
+| Agent Skills | Settings & Controls | Token Statistics |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/skills.png" width="250" alt="Agent Skills screen"/> | <img src="docs/screenshots/settings.png" width="250" alt="Settings screen"/> | <img src="docs/screenshots/stats.png" width="250" alt="Token statistics screen"/> |
+
+*Captured on Vivo V2405A (Android 17) with Re:seek `v0.7.0`.*
 
 ---
 

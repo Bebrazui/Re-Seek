@@ -37,9 +37,15 @@
 
 ## Скриншоты
 
-| Чат и ввод | Меню вложений | Каталог коннекторов | Настройки |
-| :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/chat.png" width="210" alt="Экран чата с ASCII-фоном"/> | <img src="docs/screenshots/attachments.png" width="210" alt="Меню вложений"/> | <img src="docs/screenshots/connectors.png" width="210" alt="Каталог декларативных коннекторов"/> | <img src="docs/screenshots/settings.png" width="210" alt="Экран настроек"/> |
+| Чат и ввод | Меню вложений | Каталог коннекторов |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/chat.png" width="250" alt="Экран чата с ASCII-фоном"/> | <img src="docs/screenshots/attachments.png" width="250" alt="Меню вложений"/> | <img src="docs/screenshots/connectors.png" width="250" alt="Каталог декларативных коннекторов"/> |
+
+| Agent Skills | Настройки | Статистика токенов |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/skills.png" width="250" alt="Экран Agent Skills"/> | <img src="docs/screenshots/settings.png" width="250" alt="Экран настроек"/> | <img src="docs/screenshots/stats.png" width="250" alt="Экран статистики токенов"/> |
+
+*Снято на Vivo V2405A (Android 17), Re:seek `v0.7.0`.*
 
 ---
 
