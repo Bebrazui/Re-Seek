@@ -1,0 +1,74 @@
+name: Bug report
+description: Report a crash, UI glitch, protocol error, or broken feature.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please do not include session tokens, cookies, phone numbers, or private chat content.
+  - type: input
+    id: version
+    attributes:
+      label: Re:seek version
+      description: Settings → About, or the release tag / commit hash.
+      placeholder: "v0.7.0"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: "Vivo V2405A, Android 17 (API 37)"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Chat / streaming / protocol
+        - Alpine shell agent
+        - Shizuku phone control
+        - Connectors
+        - Automations / slash commands
+        - Live Voice / TTS
+        - Digital Assistant overlay / widget
+        - Settings / memory / workspaces
+        - Build / tests
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Send ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and logs
+      description: Paste relevant logcat lines or error cards (redact tokens and personal data).
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and Discussions before opening this report.
+          required: true
+        - label: I removed tokens, cookies, and personal data from logs and screenshots.
+          required: true

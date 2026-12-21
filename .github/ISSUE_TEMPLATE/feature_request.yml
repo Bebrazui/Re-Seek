@@ -1,0 +1,54 @@
+name: Feature request
+description: Suggest an improvement or a new capability for Re:seek.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Describe the problem first, then the proposed solution.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do, and what is missing or painful today?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How should it work from the user's perspective?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Chat / streaming / protocol
+        - Alpine shell agent / token economy
+        - Shizuku phone control
+        - Connectors
+        - Automations / slash commands
+        - Live Voice / TTS
+        - Digital Assistant overlay / widget
+        - Settings / memory / workspaces
+        - UI / UX / localization
+        - Docs / tooling
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and Discussions for a similar request.
+          required: true
+        - label: I am willing to open a pull request for this (optional).
+          required: false

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & setup help
+    url: https://github.com/Bebrazui/Re-Seek/discussions
+    about: Ask questions, share your setup, and discuss ideas in GitHub Discussions.
+  - name: Security vulnerability
+    url: https://github.com/Bebrazui/Re-Seek/security/advisories/new
+    about: Report security issues privately via GitHub Security Advisories.
