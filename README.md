@@ -8,7 +8,6 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Bebrazui/Re-Seek?style=flat-square)](https://github.com/Bebrazui/Re-Seek/releases)
 [![Stars](https://img.shields.io/github/stars/Bebrazui/Re-Seek?style=flat-square&logo=github)](https://github.com/Bebrazui/Re-Seek/stargazers)
-[![CI](https://github.com/Bebrazui/Re-Seek/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Bebrazui/Re-Seek/actions/workflows/ci.yml)
 
 <a href="docs/social-preview.png"><img src="docs/social-preview.png" alt="Re:seek — native Android client for DeepSeek with an on-device Alpine agent" width="100%"/></a>
 

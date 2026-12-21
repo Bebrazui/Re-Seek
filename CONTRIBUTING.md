@@ -21,7 +21,7 @@ Thanks for your interest in improving Re:seek. Bug reports, fixes, connector pac
 .\gradlew.bat :app:lintDebug              # Android Lint
 ```
 
-CI runs the unit tests and Lint on every push and pull request (`.github/workflows/ci.yml`).
+Run both commands locally before opening a pull request; CI uses the same Gradle tasks.
 
 ## Code guidelines
 
