@@ -2,8 +2,8 @@
   "api": 1,
   "id": "github",
   "name": "GitHub",
-  "version": "2.1.0",
-  "description": "Репозитории, issues и файлы кода на GitHub. Нужен personal access token.",
+  "version": "2.2.0",
+  "description": "Репозитории, issues и чтение кода без клонирования: дерево файлов, каталоги, строки файлов. Нужен personal access token.",
   "category": "Код",
   "recommended": true,
   "base_url": "https://api.github.com",
@@ -14,7 +14,7 @@
     "in": "header",
     "scopes": ["repo", "read:user"]
   },
-  "hosts": ["api.github.com"],
+  "hosts": ["api.github.com", "raw.githubusercontent.com"],
   "tools": [
     {
       "name": "search_repos",
@@ -42,6 +42,112 @@
         },
         "max_items": 15,
         "max_chars": 6000
+      }
+    },
+    {
+      "name": "repo_info",
+      "title": "Сведения о репозитории",
+      "description": "Ветка по умолчанию, язык, размер и описание. owner и repo берутся из ссылки вида github.com/owner/repo.",
+      "risk": "read",
+      "params": {
+        "owner": {"type": "string", "required": true, "description": "Владелец репозитория"},
+        "repo": {"type": "string", "required": true, "description": "Имя репозитория"}
+      },
+      "request": {
+        "method": "GET",
+        "path": "/repos/{owner}/{repo}"
+      },
+      "response": {
+        "fields": {
+          "repo": "full_name",
+          "default_branch": "default_branch",
+          "description": "description",
+          "language": "language",
+          "size_kb": "size",
+          "stars": "stargazers_count",
+          "private": "private",
+          "archived": "archived",
+          "updated": "pushed_at",
+          "url": "html_url"
+        },
+        "max_chars": 2000
+      }
+    },
+    {
+      "name": "repo_tree",
+      "title": "Дерево файлов",
+      "description": "Рекурсивный список всех файлов и папок ветки (до 100 записей). Для больших репозиториев листай по каталогам через list_dir.",
+      "risk": "read",
+      "params": {
+        "owner": {"type": "string", "required": true, "description": "Владелец репозитория"},
+        "repo": {"type": "string", "required": true, "description": "Имя репозитория"},
+        "ref": {"type": "string", "required": false, "default": "HEAD", "description": "Ветка, тег или SHA. HEAD — ветка по умолчанию"}
+      },
+      "request": {
+        "method": "GET",
+        "path": "/repos/{owner}/{repo}/git/trees/{ref}",
+        "query": {"recursive": "1"}
+      },
+      "response": {
+        "list_path": "tree",
+        "fields": {
+          "path": "path",
+          "type": "type",
+          "size": "size"
+        },
+        "max_items": 100,
+        "max_chars": 12000
+      }
+    },
+    {
+      "name": "list_dir",
+      "title": "Содержимое каталога",
+      "description": "Файлы и папки одного каталога. Пустой path — корень репозитория.",
+      "risk": "read",
+      "params": {
+        "owner": {"type": "string", "required": true, "description": "Владелец репозитория"},
+        "repo": {"type": "string", "required": true, "description": "Имя репозитория"},
+        "path": {"type": "string", "required": false, "default": "", "description": "Каталог, например src/main. Пусто — корень"},
+        "ref": {"type": "string", "required": false, "default": "HEAD", "description": "Ветка, тег или SHA"}
+      },
+      "request": {
+        "method": "GET",
+        "path": "/repos/{owner}/{repo}/contents/{path}",
+        "query": {"ref": "{ref}"}
+      },
+      "response": {
+        "list_path": "$",
+        "fields": {
+          "name": "name",
+          "type": "type",
+          "size": "size",
+          "path": "path"
+        },
+        "max_items": 100,
+        "max_chars": 10000
+      }
+    },
+    {
+      "name": "read_lines",
+      "title": "Строки файла",
+      "description": "Текст файла с номерами строк из raw.githubusercontent.com. За вызов до 400 строк; start_line и end_line листают файл дальше.",
+      "risk": "read_sensitive",
+      "params": {
+        "owner": {"type": "string", "required": true, "description": "Владелец репозитория"},
+        "repo": {"type": "string", "required": true, "description": "Имя репозитория"},
+        "path": {"type": "string", "required": true, "description": "Путь файла, например src/main.kt"},
+        "ref": {"type": "string", "required": false, "default": "HEAD", "description": "Ветка, тег или SHA"},
+        "start_line": {"type": "integer", "required": false, "default": "1", "description": "Первая строка"},
+        "end_line": {"type": "integer", "required": false, "description": "Последняя строка. По умолчанию start_line + 199"}
+      },
+      "request": {
+        "method": "GET",
+        "base_url": "https://raw.githubusercontent.com",
+        "path": "/{owner}/{repo}/{ref}/{path}"
+      },
+      "response": {
+        "line_mode": true,
+        "max_chars": 12000
       }
     },
     {
@@ -75,8 +181,8 @@
     },
     {
       "name": "read_file",
-      "title": "Чтение файла",
-      "description": "Содержимое файла из ветки репозитория (GitHub API отдаёт base64 — runtime декодирует).",
+      "title": "Чтение файла целиком",
+      "description": "Начало файла через GitHub API (base64, до 12000 символов). Для кода и больших файлов используй read_lines.",
       "risk": "read_sensitive",
       "params": {
         "owner": {"type": "string", "required": true, "description": "Владелец репозитория"},

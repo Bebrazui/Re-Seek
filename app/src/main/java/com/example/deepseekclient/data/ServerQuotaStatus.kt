@@ -20,6 +20,21 @@ data class ServerQuotaItem(
         val reset = resetAtSec ?: return isExhausted
         return isExhausted && reset * 1000.0 > nowMs.toDouble()
     }
+
+    /** Остаток квоты в процентах из текста сервера вида "You have 13% of today's quota remaining." */
+    val remainingPercent: Int?
+        get() {
+            if (isExhausted) return 0
+            val text = message ?: return null
+            if (!REMAINING_HINT.containsMatchIn(text)) return null
+            val value = PERCENT.find(text)?.groupValues?.get(1)?.toDoubleOrNull() ?: return null
+            return value.toInt().coerceIn(0, 100)
+        }
+
+    private companion object {
+        val PERCENT = Regex("""(\d{1,3}(?:\.\d+)?)\s*%""")
+        val REMAINING_HINT = Regex("remain|left|остал", RegexOption.IGNORE_CASE)
+    }
 }
 
 data class ServerMuteStatus(

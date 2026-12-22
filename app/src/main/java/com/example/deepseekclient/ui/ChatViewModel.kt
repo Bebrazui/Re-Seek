@@ -22,6 +22,8 @@ import com.example.deepseekclient.AppContainer
 import com.example.deepseekclient.data.AgentToolEvent
 import com.example.deepseekclient.data.AsrStreamSession
 import com.example.deepseekclient.data.CallStartResult
+import com.example.deepseekclient.data.AttachmentRouting
+import com.example.deepseekclient.data.AttachmentTarget
 import com.example.deepseekclient.data.ChatBlockType
 import com.example.deepseekclient.data.ChatHistoryParser
 import com.example.deepseekclient.data.ChatHistoryResult
@@ -108,7 +110,11 @@ data class ChatAttachment(
     val uploading: Boolean = false,
     val error: String? = null,
     val preview: ImageBitmap? = null,
-    val alpinePath: String? = null
+    val alpinePath: String? = null,
+    val target: AttachmentTarget = AttachmentTarget.CHAT,
+    val sizeBytes: Long = 0L,
+    val localFilePath: String? = null,
+    val mimeType: String = "application/octet-stream"
 )
 
 @Immutable
@@ -991,6 +997,106 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }.getOrNull()
     }
 
+    private suspend fun uploadAttachmentToServer(
+        localId: String,
+        displayName: String,
+        mime: String,
+        localFile: File?,
+        uriFallback: Uri? = null
+    ) {
+        val result = runCatching {
+            val onStage: (String) -> Unit = { stage ->
+                updateAttachment(localId) {
+                    if (it.target == AttachmentTarget.CHAT) it.copy(statusText = stage) else it
+                }
+            }
+            when {
+                localFile != null && localFile.isFile ->
+                    fileUploadRepo.uploadHostFile(localFile, mime, thinkingEnabled = thinkingEnabled, onStage = onStage)
+                uriFallback != null ->
+                    fileUploadRepo.uploadFromUri(uriFallback, thinkingEnabled = thinkingEnabled, onStage = onStage)
+                else -> error(AppI18n.s("Файл недоступен для загрузки", "File unavailable for upload"))
+            }
+        }
+        result.onSuccess { dto ->
+            updateAttachment(localId) {
+                if (it.target == AttachmentTarget.CHAT) {
+                    it.copy(
+                        name = dto.fileName.ifBlank { it.name },
+                        isImage = dto.isImage || it.isImage,
+                        statusText = AppI18n.s("Готово", "Ready"),
+                        serverId = dto.id,
+                        uploading = false,
+                        error = null
+                    )
+                } else {
+                    it.copy(serverId = dto.id)
+                }
+            }
+        }.onFailure { e ->
+            var showError = false
+            updateAttachment(localId) {
+                if (it.target == AttachmentTarget.CHAT) {
+                    showError = true
+                    it.copy(
+                        statusText = AppI18n.s("Ошибка", "Error"),
+                        uploading = false,
+                        error = e.message ?: AppI18n.s("Ошибка загрузки", "Upload error")
+                    )
+                } else {
+                    it
+                }
+            }
+            if (showError) {
+                errorText = e.message ?: AppI18n.s("Не удалось загрузить $displayName", "Failed to upload $displayName")
+            }
+        }
+    }
+
+    fun toggleAttachmentTarget(localId: String) {
+        val cur = attachments.firstOrNull { it.localId == localId } ?: return
+        if (cur.target == AttachmentTarget.CHAT) {
+            if (cur.alpinePath.isNullOrBlank()) return
+            updateAttachment(localId) {
+                it.copy(
+                    target = AttachmentTarget.CONTAINER,
+                    uploading = false,
+                    error = null,
+                    statusText = AppI18n.s("Alpine", "Alpine")
+                )
+            }
+            return
+        }
+        if (cur.serverId != null) {
+            updateAttachment(localId) {
+                it.copy(
+                    target = AttachmentTarget.CHAT,
+                    uploading = false,
+                    error = null,
+                    statusText = AppI18n.s("Готово", "Ready")
+                )
+            }
+            return
+        }
+        val localFile = cur.localFilePath?.let(::File)?.takeIf { it.isFile } ?: return
+        updateAttachment(localId) {
+            it.copy(
+                target = AttachmentTarget.CHAT,
+                uploading = true,
+                error = null,
+                statusText = AppI18n.s("Загрузка…", "Uploading…")
+            )
+        }
+        viewModelScope.launch {
+            uploadAttachmentToServer(
+                localId = localId,
+                displayName = cur.name,
+                mime = cur.mimeType,
+                localFile = localFile
+            )
+        }
+    }
+
     fun attachUris(uris: List<Uri>) {
         uris.forEach { uri ->
             val localId = UUID.randomUUID().toString()
@@ -998,46 +1104,55 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 val (name, mime) = runCatching { fileUploadRepo.resolveLocalFileInfo(uri) }
                     .getOrDefault("файл" to "application/octet-stream")
                 val isImg = mime.startsWith("image/")
+                val initialTarget = AttachmentRouting.chooseTarget(name, mime, 0L)
+                attachments += ChatAttachment(
+                    localId = localId,
+                    name = name,
+                    isImage = isImg,
+                    statusText = if (initialTarget == AttachmentTarget.CONTAINER) {
+                        AppI18n.s("Копирование…", "Copying…")
+                    } else {
+                        AppI18n.s("Загрузка…", "Uploading…")
+                    },
+                    uploading = true,
+                    target = initialTarget,
+                    mimeType = mime
+                )
                 val thumb = if (isImg) decodeUriThumbnail(uri) else null
+                if (thumb != null) updateAttachment(localId) { it.copy(preview = thumb) }
                 val staged = stageAttachmentForAgent(name) { target ->
                     appContext.contentResolver.openInputStream(uri)?.use { input ->
                         target.outputStream().use { output -> input.copyTo(output, 32 * 1024) }
                     } ?: throw IllegalStateException(AppI18n.s("Не удалось открыть $name", "Failed to open $name"))
                 }
-                attachments += ChatAttachment(
-                    localId = localId,
-                    name = name,
-                    isImage = isImg,
-                    statusText = AppI18n.s("Загрузка…", "Uploading…"),
-                    uploading = true,
-                    preview = thumb,
-                    alpinePath = staged?.alpinePath
-                )
-                runCatching {
-                    fileUploadRepo.uploadFromUri(uri, thinkingEnabled = thinkingEnabled) { stage ->
-                        updateAttachment(localId) { it.copy(statusText = stage) }
-                    }
-                }.onSuccess { dto ->
-                    updateAttachment(localId) {
-                        it.copy(
-                            name = dto.fileName.ifBlank { it.name },
-                            isImage = dto.isImage || it.isImage,
-                            statusText = AppI18n.s("Готово", "Ready"),
-                            serverId = dto.id,
-                            uploading = false,
-                            error = null
-                        )
-                    }
-                }.onFailure { e ->
-                    updateAttachment(localId) {
-                        it.copy(
-                            statusText = AppI18n.s("Ошибка", "Error"),
-                            uploading = false,
-                            error = e.message ?: AppI18n.s("Ошибка загрузки", "Upload error")
-                        )
-                    }
-                    errorText = e.message ?: AppI18n.s("Не удалось загрузить $name", "Failed to upload $name")
+                val sizeBytes = staged?.file?.length() ?: 0L
+                val target = if (staged != null) {
+                    AttachmentRouting.chooseTarget(name, mime, sizeBytes)
+                } else {
+                    AttachmentTarget.CHAT
                 }
+                updateAttachment(localId) {
+                    it.copy(
+                        alpinePath = staged?.alpinePath,
+                        localFilePath = staged?.file?.absolutePath,
+                        sizeBytes = sizeBytes,
+                        target = target,
+                        uploading = target == AttachmentTarget.CHAT,
+                        statusText = if (target == AttachmentTarget.CONTAINER) {
+                            AppI18n.s("Alpine", "Alpine")
+                        } else {
+                            AppI18n.s("Загрузка…", "Uploading…")
+                        }
+                    )
+                }
+                if (target == AttachmentTarget.CONTAINER) return@launch
+                uploadAttachmentToServer(
+                    localId = localId,
+                    displayName = name,
+                    mime = mime,
+                    localFile = staged?.file,
+                    uriFallback = uri
+                )
             }
         }
     }
@@ -1047,49 +1162,52 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             val localId = UUID.randomUUID().toString()
             val mime = guessMimeForFile(file, isPhotoMode)
             val isImg = mime.startsWith("image/")
+            val sizeBytes = file.length()
+            val target = AttachmentRouting.chooseTarget(file.name, mime, sizeBytes)
             attachments += ChatAttachment(
                 localId = localId,
                 name = file.name,
                 isImage = isImg,
-                statusText = AppI18n.s("Загрузка…", "Uploading…"),
-                uploading = true
+                statusText = if (target == AttachmentTarget.CONTAINER) {
+                    AppI18n.s("Копирование…", "Copying…")
+                } else {
+                    AppI18n.s("Загрузка…", "Uploading…")
+                },
+                uploading = true,
+                target = target,
+                sizeBytes = sizeBytes,
+                mimeType = mime
             )
             viewModelScope.launch {
                 if (isImg) {
                     val thumb = decodeFileThumbnail(file)
                     if (thumb != null) updateAttachment(localId) { it.copy(preview = thumb) }
                 }
-                val staged = stageAttachmentForAgent(file.name) { target ->
-                    file.copyTo(target, overwrite = true)
+                val staged = stageAttachmentForAgent(file.name) { dst ->
+                    file.copyTo(dst, overwrite = true)
                 }
-                if (staged != null) {
-                    updateAttachment(localId) { it.copy(alpinePath = staged.alpinePath) }
+                val finalTarget = if (staged != null) target else AttachmentTarget.CHAT
+                updateAttachment(localId) {
+                    it.copy(
+                        alpinePath = staged?.alpinePath,
+                        localFilePath = staged?.file?.absolutePath,
+                        sizeBytes = staged?.file?.length() ?: sizeBytes,
+                        target = finalTarget,
+                        uploading = finalTarget == AttachmentTarget.CHAT,
+                        statusText = if (finalTarget == AttachmentTarget.CONTAINER) {
+                            AppI18n.s("Alpine", "Alpine")
+                        } else {
+                            AppI18n.s("Загрузка…", "Uploading…")
+                        }
+                    )
                 }
-                runCatching {
-                    fileUploadRepo.uploadHostFile(file, mime, thinkingEnabled = thinkingEnabled) { stage ->
-                        updateAttachment(localId) { it.copy(statusText = stage) }
-                    }
-                }.onSuccess { dto ->
-                    updateAttachment(localId) {
-                        it.copy(
-                            name = dto.fileName.ifBlank { it.name },
-                            isImage = dto.isImage || it.isImage,
-                            statusText = AppI18n.s("Готово", "Ready"),
-                            serverId = dto.id,
-                            uploading = false,
-                            error = null
-                        )
-                    }
-                }.onFailure { e ->
-                    updateAttachment(localId) {
-                        it.copy(
-                            statusText = AppI18n.s("Ошибка", "Error"),
-                            uploading = false,
-                            error = e.message ?: AppI18n.s("Ошибка загрузки", "Upload error")
-                        )
-                    }
-                    errorText = e.message ?: AppI18n.s("Не удалось загрузить ${file.name}", "Failed to upload ${file.name}")
-                }
+                if (finalTarget == AttachmentTarget.CONTAINER) return@launch
+                uploadAttachmentToServer(
+                    localId = localId,
+                    displayName = file.name,
+                    mime = mime,
+                    localFile = staged?.file ?: file
+                )
             }
         }
     }
@@ -1109,7 +1227,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             val staged = stageAttachmentForAgent(safeName) { it.writeText(cleanText) }
             if (staged != null) {
-                updateAttachment(localId) { it.copy(alpinePath = staged.alpinePath) }
+                updateAttachment(localId) {
+                    it.copy(
+                        alpinePath = staged.alpinePath,
+                        localFilePath = staged.file.absolutePath,
+                        sizeBytes = staged.file.length(),
+                        mimeType = "text/plain"
+                    )
+                }
             }
             val uploadFile = staged?.file ?: File(
                 appContext.cacheDir,
@@ -1732,12 +1857,21 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun sendPrompt() {
-        val readyAttachments = attachments.filter { it.serverId != null }
-        val readyIds = readyAttachments.mapNotNull { it.serverId }
+        val readyAttachments = attachments.filter {
+            (it.target == AttachmentTarget.CONTAINER && !it.alpinePath.isNullOrBlank()) ||
+                (it.target == AttachmentTarget.CHAT && it.serverId != null)
+        }
+        val hasContainerAttachments = readyAttachments.any { it.target == AttachmentTarget.CONTAINER }
+        val readyIds = readyAttachments
+            .filter { it.target == AttachmentTarget.CHAT }
+            .mapNotNull { it.serverId }
         val uploadingAny = attachments.any { it.uploading }
         if (streaming || uploadingAny) return
         val typedText = prompt.trim()
-        if (typedText.isBlank() && readyIds.isEmpty()) return
+        if (typedText.isBlank() && readyAttachments.isEmpty()) return
+        if (hasContainerAttachments && !agentEnabled) {
+            toggleAgentMode()
+        }
         tokenLimitProblem()?.let { problem ->
             refreshTokenStats()
             limitError = problem
@@ -1833,10 +1967,22 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (staged.isEmpty()) return ""
         return buildString {
             appendLine("[ПРИКРЕПЛЁННЫЕ ФАЙЛЫ]")
-            staged.forEach { attachment ->
-                appendLine("- ${attachment.alpinePath} (${if (attachment.isImage) "изображение" else "файл"})")
+            staged.forEach { att ->
+                val sizeLabel = AttachmentRouting.formatBytes(att.sizeBytes).let { if (it.isEmpty()) "" else ", $it" }
+                val kind = when {
+                    att.isImage -> "изображение"
+                    AttachmentRouting.isArchiveName(att.name) -> "архив, не распакован"
+                    else -> "файл"
+                }
+                val where = if (att.target == AttachmentTarget.CONTAINER) "только в Alpine" else "также в Alpine"
+                appendLine("- ${att.alpinePath} ($kind$sizeLabel, $where)")
             }
-            append("Файлы уже в Alpine (/app_files/...): доступны через shell; изображения можно открыть, скопировать или закодировать в base64.")
+            val hasArchive = staged.any { AttachmentRouting.isArchiveName(it.name) }
+            if (hasArchive) {
+                append("Архивы не распакованы: сначала проверь состав (unzip -l / tar -tf) и при необходимости распакуй в рабочую папку.")
+            } else {
+                append("Файлы уже в Alpine (/app_files/...): доступны через shell.")
+            }
         }
     }
 
@@ -2250,20 +2396,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         val iconSvg = connectorRepo.iconSvgForTool(call.tool)
                         val isExternalConnector = toolExecutor.isConnectorTool(call.tool)
                         val isMutating = toolExecutor.isMutatingTool(call.tool, call.args)
-                        val mustPromptAfterUntrusted = sawExternalConnectorOutput && isMutating
-                        if (isMutating && (!agentAutoApprove || mustPromptAfterUntrusted)) {
+                        if (isMutating && !agentAutoApprove) {
                             val deferred = CompletableDeferred<ToolApprovalDecision>()
                             pendingApproval = PendingToolApproval(
                                 tool = call.tool,
                                 title = title,
                                 detail = toolExecutor.formatApprovalDetail(call.tool, call.args),
                                 response = deferred,
-                                allowAlways = !sawExternalConnectorOutput,
-                                warningText = if (mustPromptAfterUntrusted) {
-                                    "После чтения внешних данных коннектора автоодобрение отключено."
-                                } else {
-                                    null
-                                }
+                                allowAlways = true,
+                                warningText = null
                             )
                             val decision = deferred.await()
                             pendingApproval = null
@@ -3330,12 +3471,6 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 session = session?.copy(currentMessageId = event.responseMessageId)
             }
             is DeepSeekChatEvent.Delta -> {
-                if (snapshot.replacedByFilter && errorText == null) {
-                    errorText = AppI18n.s(
-                        "Сервер оборвал ответ и попытался заменить его заглушкой — сохранён уже полученный текст.",
-                        "The server cut off the reply and tried to replace it — keeping the text received so far."
-                    )
-                }
                 if (streamStartedAtMs == 0L && (snapshot.responseText.isNotEmpty() || snapshot.thinkingText.isNotEmpty())) {
                     streamStartedAtMs = System.currentTimeMillis()
                 }
@@ -3416,9 +3551,19 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 if (parsedLimit != null) {
                     limitError = parsedLimit
                     errorText = null
+                    com.example.deepseekclient.data.ResponseDiagnosticLog.record(
+                        appContext,
+                        "TOAST_LIMIT",
+                        "session=${session?.id} kind=${parsedLimit.kind} finish=${event.finishReason} msg=${event.content}"
+                    )
                     refreshServerStatus(force = true)
                 } else {
                     errorText = event.content
+                    com.example.deepseekclient.data.ResponseDiagnosticLog.record(
+                        appContext,
+                        "TOAST",
+                        "session=${session?.id} finish=${event.finishReason} msg=${event.content}"
+                    )
                 }
             }
             is DeepSeekChatEvent.Finished -> {
@@ -3463,6 +3608,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         }
                     } else {
                         activeMsg.blocks
+                    }
+                    if (finalText.isBlank() && snapshot.thinkingText.isBlank() && activeMsg.toolEvents.isEmpty()) {
+                        com.example.deepseekclient.data.ResponseDiagnosticLog.record(
+                            appContext,
+                            "EMPTY_FINISHED",
+                            "session=${session?.id} msgId=${activeMsg.messageId} status=${snapshot.responseStatus} frags=${snapshot.fragmentCount} rawLen=${snapshot.responseText.length} thinkLen=${snapshot.thinkingText.length}"
+                        )
                     }
                     if (finalText != activeMsg.text || finalBlocks != activeMsg.blocks || finalUiBlocks != activeMsg.uiBlocks) {
                         messages[assistantIndex] = activeMsg.copy(

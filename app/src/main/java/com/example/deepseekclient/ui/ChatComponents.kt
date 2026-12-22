@@ -287,6 +287,7 @@ fun ChatDrawerContent(
     onOpenSkills: () -> Unit = {},
     automationsCount: Int = 0,
     onOpenAutomations: () -> Unit = {},
+    quotaRemainingPercent: Int? = null,
     searchMatches: Map<String, ChatMessageSearchMatch> = emptyMap(),
     indexingSearch: Boolean = false,
     onSearchQueryChanged: (String) -> Unit = {},
@@ -639,6 +640,48 @@ fun ChatDrawerContent(
 
             HorizontalDivider(color = du.borderSubtle, modifier = Modifier.padding(vertical = 8.dp))
 
+            if (quotaRemainingPercent != null) {
+                val qColor = if (quotaRemainingPercent <= 20) du.accentDanger else du.textMuted
+                val qFill = if (quotaRemainingPercent <= 20) du.accentDanger else du.textPrimary
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
+                        .clickable(onClick = onOpenSettings)
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = tr("Квота", "Quota"),
+                            color = du.textDim,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Text(
+                            text = "$quotaRemainingPercent%",
+                            color = qColor,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { quotaRemainingPercent.coerceIn(0, 100) / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(1.dp)),
+                        color = qFill,
+                        trackColor = du.borderSubtle,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {}
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -958,6 +1001,7 @@ fun DeepUpgradeComposer(
     onPromptChange: (String) -> Unit,
     attachments: List<ChatAttachment>,
     onRemoveAttachment: (String) -> Unit,
+    onToggleAttachmentTarget: (String) -> Unit = {},
     onOpenAttachSheet: () -> Unit,
     quotedText: String? = null,
     onClearQuote: () -> Unit = {},
@@ -993,7 +1037,10 @@ fun DeepUpgradeComposer(
     }
 
     val uploadingAny = attachments.any { it.uploading }
-    val hasReadyAttachments = attachments.any { it.serverId != null }
+    val hasReadyAttachments = attachments.any {
+        (it.target == com.example.deepseekclient.data.AttachmentTarget.CONTAINER && !it.alpinePath.isNullOrBlank()) ||
+            (it.target == com.example.deepseekclient.data.AttachmentTarget.CHAT && it.serverId != null)
+    }
     val hasDraftPayload = prompt.isNotBlank() || attachments.isNotEmpty()
     val sendEnabled = !uploadingAny && (streaming || prompt.isNotBlank() || hasReadyAttachments)
     val actionMode = when {
@@ -1166,7 +1213,11 @@ fun DeepUpgradeComposer(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         attachments.forEach { att ->
-                            AttachmentPreviewCard(att = att, onRemove = { onRemoveAttachment(att.localId) })
+                            AttachmentPreviewCard(
+                                att = att,
+                                onRemove = { onRemoveAttachment(att.localId) },
+                                onToggleTarget = { onToggleAttachmentTarget(att.localId) }
+                            )
                         }
                     }
                 }
@@ -1355,13 +1406,20 @@ fun DeepUpgradeComposer(
 }
 
 @Composable
-private fun AttachmentPreviewCard(att: ChatAttachment, onRemove: () -> Unit) {
+private fun AttachmentPreviewCard(
+    att: ChatAttachment,
+    onRemove: () -> Unit,
+    onToggleTarget: () -> Unit
+) {
     val du = MaterialTheme.deepUpgrade
+    val isContainer = att.target == com.example.deepseekclient.data.AttachmentTarget.CONTAINER
+    val canToggle = if (isContainer) !att.localFilePath.isNullOrBlank() || att.serverId != null else !att.alpinePath.isNullOrBlank()
     val borderColor = when {
         att.error != null -> du.accentDanger
-        else -> du.borderDefault
+        isContainer -> du.borderDefault
+        else -> du.borderSubtle
     }
-    Box(modifier = Modifier.size(72.dp)) {
+    Box(modifier = Modifier.size(width = 76.dp, height = 76.dp)) {
         Surface(
             shape = RoundedCornerShape(ThemeTokens.RadiusLg),
             color = du.bgCode,
@@ -1377,19 +1435,39 @@ private fun AttachmentPreviewCard(att: ChatAttachment, onRemove: () -> Unit) {
                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(ThemeTokens.RadiusLg))
                     )
                 } else {
-                    Icon(
-                        imageVector = if (att.isImage) AppIcons.Photo else AppIcons.Paperclip,
-                        contentDescription = null,
-                        tint = if (att.error != null) du.accentDanger else du.textMuted,
-                        modifier = Modifier.size(26.dp)
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                isContainer -> AppIcons.Terminal
+                                att.isImage -> AppIcons.Photo
+                                else -> AppIcons.Paperclip
+                            },
+                            contentDescription = null,
+                            tint = if (att.error != null) du.accentDanger else du.textMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        val sizeText = com.example.deepseekclient.data.AttachmentRouting.formatBytes(att.sizeBytes)
+                        if (sizeText.isNotEmpty()) {
+                            Text(
+                                text = sizeText,
+                                color = du.textDim,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
 
                 if (att.uploading) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(du.bgPage.copy(alpha = 0.55f)),
+                            .background(du.bgPage.copy(alpha = 0.65f)),
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(
@@ -1402,13 +1480,37 @@ private fun AttachmentPreviewCard(att: ChatAttachment, onRemove: () -> Unit) {
             }
         }
 
+        if (canToggle && !att.uploading) {
+            Surface(
+                shape = RoundedCornerShape(ThemeTokens.RadiusSm),
+                color = if (isContainer) du.bgSurfaceSub else du.bgPage,
+                border = BorderStroke(1.dp, du.borderSubtle),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 4.dp, start = 4.dp, end = 4.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
+                    .clickable(onClick = onToggleTarget)
+            ) {
+                Text(
+                    text = if (isContainer) "Alpine" else tr("Чат", "Chat"),
+                    color = if (isContainer) du.textPrimary else du.textMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    softWrap = false,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
+        }
+
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(4.dp)
                 .size(20.dp)
                 .clip(CircleShape)
-                .background(du.bgPage.copy(alpha = 0.85f))
+                .background(du.bgPage)
                 .clickable(onClick = onRemove),
             contentAlignment = Alignment.Center
         ) {
@@ -2371,7 +2473,10 @@ fun ToolApprovalDialog(
                 text = approval.title,
                 color = du.textPrimary,
                 style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
         }
 

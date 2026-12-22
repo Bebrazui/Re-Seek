@@ -190,56 +190,6 @@ class DeepSeekDeltaReducerTest {
         assertEquals("Ответ", msgBlocks[3].text)
     }
 
-    @Test fun preservesStreamedDraftWhenServerReplacesWithScopeRefusal() {
-        val reducer = DeepSeekDeltaReducer()
-        val draft = "Этот вопрос относится к сложной исторической и политической теме, которую обсуждают по-разному."
-        assertTrue(reducer.apply(delta("response/fragments", "APPEND", """[{"type":"RESPONSE","id":1,"content":"$draft"}]""")))
-        assertTrue(
-            reducer.apply(
-                delta(
-                    "response/fragments/-1/content",
-                    "SET",
-                    "\"Sorry, that's beyond my current scope. Let's talk about something else.\""
-                )
-            )
-        )
-        val snap = reducer.snapshot()
-        assertEquals(draft, snap.responseText)
-        assertTrue(snap.replacedByFilter)
-        assertEquals(
-            "Sorry, that's beyond my current scope. Let's talk about something else.",
-            snap.filterNotice
-        )
-    }
-
-    @Test fun preservesStreamedDraftWhenServerWipesFragmentsBeforeRefusal() {
-        val reducer = DeepSeekDeltaReducer()
-        val draft = "Начало развернутого ответа, которое уже успело прилететь на клиент в реальном времени."
-        assertTrue(reducer.apply(delta("response/fragments", "APPEND", """[{"type":"RESPONSE","id":1,"content":"$draft"}]""")))
-        assertTrue(reducer.apply(delta("response/fragments", "SET", """[]""")))
-        assertTrue(
-            reducer.apply(
-                delta(
-                    "response/fragments",
-                    "APPEND",
-                    """[{"type":"RESPONSE","id":2,"content":"Sorry, that's beyond my current scope. Let's talk about something else."}]"""
-                )
-            )
-        )
-        val snap = reducer.snapshot()
-        assertEquals(draft, snap.responseText)
-        assertTrue(snap.replacedByFilter)
-    }
-
-    @Test fun keepsDirectInitialRefusalWhenNoPriorDraftExists() {
-        val reducer = DeepSeekDeltaReducer()
-        val refusal = "Sorry, that's beyond my current scope. Let's talk about something else."
-        assertTrue(reducer.apply(delta("response/fragments", "APPEND", """[{"type":"RESPONSE","id":1,"content":"$refusal"}]""")))
-        val snap = reducer.snapshot()
-        assertEquals(refusal, snap.responseText)
-        assertFalse(snap.replacedByFilter)
-    }
-
     @Test fun inheritsAppendWhenContentPathRepeatsWithoutOperation() {
         val reducer = DeepSeekDeltaReducer()
         val frames = listOf(

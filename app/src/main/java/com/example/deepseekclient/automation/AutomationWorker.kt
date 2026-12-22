@@ -74,8 +74,10 @@ class AutomationWorker(
             return Result.success()
         }
 
+        var sessionCreated = false
         return try {
             val session = container.chatRepo.createSession()
+            sessionCreated = true
             var currentSession = session
             var answerText = ""
             if (rule.agentEnabled) {
@@ -160,7 +162,7 @@ class AutomationWorker(
             Result.success()
         } catch (io: IOException) {
             store.updateStatus(ruleId, "ERR:${io.message?.take(60) ?: io.javaClass.simpleName}")
-            Result.retry()
+            if (sessionCreated) Result.success() else Result.retry()
         } catch (e: Exception) {
             store.updateStatus(ruleId, "ERR:${e.javaClass.simpleName}")
             Result.success()

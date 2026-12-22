@@ -108,6 +108,13 @@ class AutomationAlarmReceiver : BroadcastReceiver() {
         val store = AutomationStore(context)
         val rule = store.findById(ruleId) ?: return
         if (!rule.enabled) return
+        if (rule.scheduleType == AutomationScheduleType.DAILY_TIME &&
+            rule.lastRunAtMs > 0L &&
+            System.currentTimeMillis() - rule.lastRunAtMs < 600_000L
+        ) {
+            AutomationScheduler.scheduleDailyAlarm(context, rule)
+            return
+        }
         AutomationScheduler.runNow(context, ruleId)
         if (rule.scheduleType == AutomationScheduleType.DAILY_TIME) {
             AutomationScheduler.scheduleDailyAlarm(context, rule)

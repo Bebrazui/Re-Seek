@@ -174,7 +174,11 @@ class ConnectorRuntime(
                     )
                 }
 
-                val shaped = ConnectorResponseShaper.shape(raw, tool.response)
+                val shaped = if (tool.response.lineMode) {
+                    ConnectorLineSlicer.slice(raw, args, tool.response.maxChars)
+                } else {
+                    ConnectorResponseShaper.shape(raw, tool.response)
+                }
                 val text = shaped.text.ifBlank { "(пустой ответ)" }
                 val compacted = TokenEconomy.compactText(text, maxModelChars ?: MAX_MODEL_CHARS)
                 val modelText = compacted.text
@@ -236,7 +240,7 @@ class ConnectorRuntime(
                 if (read <= 0) break
                 sb.append(buffer, 0, read)
             }
-            if (sb.length >= limit) sb.append("\n...[ответ API обрезан]")
+            if (sb.length >= limit) sb.append("\n").append(ConnectorLineSlicer.RAW_TRUNCATED_MARK)
             return sb.toString()
         }
     }

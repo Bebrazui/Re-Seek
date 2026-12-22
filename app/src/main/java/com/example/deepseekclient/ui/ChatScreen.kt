@@ -448,6 +448,7 @@ fun ChatScreen(
                     viewModel.refreshAutomations()
                     showAutomationsPage = true
                 },
+                quotaRemainingPercent = viewModel.serverChatStatus?.quotas?.firstNotNullOfOrNull { it.remainingPercent },
                 searchMatches = viewModel.searchMatches,
                 indexingSearch = viewModel.indexingSearch,
                 onSearchQueryChanged = viewModel::onDrawerSearchQueryChanged,
@@ -1231,6 +1232,7 @@ private fun ChatComposerSlot(
         onPromptChange = viewModel::onPromptChanged,
         attachments = viewModel.attachments,
         onRemoveAttachment = viewModel::removeAttachment,
+        onToggleAttachmentTarget = viewModel::toggleAttachmentTarget,
         onOpenAttachSheet = onOpenAttachSheet,
         quotedText = viewModel.quotedText,
         onClearQuote = viewModel::clearQuotedText,

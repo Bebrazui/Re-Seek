@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -742,7 +743,24 @@ private fun ServerQuotaRow(
                 )
             }
 
-            if (quota.isExhausted && quota.resetAtSec != null) {
+            val percent = quota.remainingPercent
+            if (percent != null && !quota.isExhausted) {
+                Text(
+                    text = tr("Осталось $percent% дневной квоты", "$percent% of today's quota remaining"),
+                    color = if (percent <= 20) du.accentDanger else du.textBody,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                LinearProgressIndicator(
+                    progress = { percent / 100f },
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                    color = if (percent <= 20) du.accentDanger else du.textPrimary,
+                    trackColor = du.borderSubtle,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
+                )
+            }
+
+            if (quota.resetAtSec != null && (quota.isExhausted || percent != null)) {
                 val clock = ServerLimitErrorParser.formatResetClock(quota.resetAtSec, nowMs)
                 val rem = ServerLimitErrorParser.formatRemainingTime(quota.resetAtSec, nowMs, isRu)
                 Text(
@@ -756,7 +774,7 @@ private fun ServerQuotaRow(
                 )
             }
 
-            val msg = quota.message ?: quota.alertDescription ?: quota.alertTitle
+            val msg = if (percent != null && !quota.isExhausted) null else quota.message ?: quota.alertDescription ?: quota.alertTitle
             if (!msg.isNullOrBlank()) {
                 Text(
                     text = msg,

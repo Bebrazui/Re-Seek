@@ -50,12 +50,14 @@ data class ConnectorRequest(
  * Как сжать ответ, чтобы не переполнять контекст модели.
  * `list_path` — путь до массива (`$` — сам корень).
  * `fields` — имя поля -> путь в JSON; префикс `base64:` декодирует значение.
+ * `line_mode` — ответ это сырой текст файла: runtime отдаёт срез строк `start_line..end_line` с номерами.
  */
 data class ConnectorResponse(
     val listPath: String?,
     val fields: Map<String, String>,
     val maxItems: Int,
-    val maxChars: Int
+    val maxChars: Int,
+    val lineMode: Boolean = false
 )
 
 /**
@@ -208,7 +210,8 @@ object ConnectorManifestParser {
         listPath = obj?.optString("list_path")?.takeIf { it.isNotBlank() },
         fields = obj?.stringMap("fields").orEmpty(),
         maxItems = obj?.optInt("max_items", 20)?.coerceIn(1, 100) ?: 20,
-        maxChars = obj?.optInt("max_chars", 6000)?.coerceIn(400, 20_000) ?: 6000
+        maxChars = obj?.optInt("max_chars", 6000)?.coerceIn(400, 20_000) ?: 6000,
+        lineMode = obj?.optBoolean("line_mode", false) ?: false
     )
 
     private fun JSONObject.stringMap(name: String): Map<String, String> {

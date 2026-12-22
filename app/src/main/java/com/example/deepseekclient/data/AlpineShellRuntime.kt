@@ -166,14 +166,19 @@ class AlpineShellRuntime(context: Context) {
         val proc = pb.start()
         val outBuf = StringBuilder()
         val errBuf = StringBuilder()
+        // destroyForcibly() closes the pipes mid-read; that IOException must not escape the thread.
         val outThread = Thread {
-            proc.inputStream.bufferedReader().use { reader ->
-                readCapped(reader, outBuf, MAX_STREAM_CHARS)
+            runCatching {
+                proc.inputStream.bufferedReader().use { reader ->
+                    readCapped(reader, outBuf, MAX_STREAM_CHARS)
+                }
             }
         }
         val errThread = Thread {
-            proc.errorStream.bufferedReader().use { reader ->
-                readCapped(reader, errBuf, MAX_STREAM_CHARS)
+            runCatching {
+                proc.errorStream.bufferedReader().use { reader ->
+                    readCapped(reader, errBuf, MAX_STREAM_CHARS)
+                }
             }
         }
         outThread.start()

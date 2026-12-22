@@ -113,4 +113,19 @@ class ServerQuotaStatusTest {
         assertEquals("2h 15m", ServerLimitErrorParser.formatRemainingTime((nowMs / 1000.0) + 8100.0, nowMs, isRussian = false))
         assertNull(ServerLimitErrorParser.formatRemainingTime((nowMs / 1000.0) - 10.0, nowMs, isRussian = true))
     }
-}
+
+    @Test
+    fun readsRemainingPercentFromQuotaMessage() {
+        val json = """
+            {"code":0,"msg":"","data":{"biz_code":0,"biz_msg":"","biz_data":{
+              "generated_at":1797836805.497,"mute":null,
+              "quotas":[{"model_type":null,"is_exhausted":false,"reset_at":1797872400.0,
+                "msg":"You have 13% of today's quota remaining.","alert":null}]}}}
+        """.trimIndent()
+        val quota = ServerQuotaParser.parseChatStatus(json).quotas.single()
+        assertEquals(13, quota.remainingPercent)
+        assertFalse(quota.isExhausted)
+        assertEquals(0, quota.copy(isExhausted = true).remainingPercent)
+        assertNull(quota.copy(message = "Usage resets at 100% of nothing").remainingPercent)
+        assertNull(quota.copy(message = null).remainingPercent)
+    }}

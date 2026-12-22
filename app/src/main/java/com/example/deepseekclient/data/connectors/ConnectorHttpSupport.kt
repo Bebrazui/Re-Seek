@@ -235,6 +235,60 @@ data class ShapedResponse(
 )
 
 /**
+ * Срез строк из сырого текстового файла (raw.githubusercontent.com и подобные) с номерами строк.
+ * Не парсит содержимое как JSON, чтобы package.json и прочие файлы приходили как есть.
+ */
+object ConnectorLineSlicer {
+    const val RAW_TRUNCATED_MARK = "...[ответ API обрезан]"
+    const val MAX_LINES = 400
+    private const val DEFAULT_WINDOW = 200
+    private const val MAX_BUDGET_CHARS = 11_000
+
+    fun slice(raw: String, args: JSONObject, maxChars: Int): ShapedResponse {
+        val rawTruncated = raw.endsWith(RAW_TRUNCATED_MARK)
+        val text = (if (rawTruncated) raw.removeSuffix(RAW_TRUNCATED_MARK) else raw).replace("\r\n", "\n")
+        val lines = text.split('\n').let { if (it.isNotEmpty() && it.last().isEmpty()) it.dropLast(1) else it }
+        val total = lines.size
+        val totalLabel = if (rawTruncated) "≥$total (файл обрезан на чтении)" else total.toString()
+
+        val start = args.optInt("start_line", 1).coerceAtLeast(1)
+        if (start > total) {
+            return ShapedResponse("Строк в файле: $totalLabel; start_line=$start за пределами файла.", false, 0)
+        }
+        val wantedEnd = if (args.has("end_line") && !args.isNull("end_line")) {
+            args.optInt("end_line", start + DEFAULT_WINDOW - 1)
+        } else {
+            start + DEFAULT_WINDOW - 1
+        }
+        val end = minOf(maxOf(wantedEnd, start), start + MAX_LINES - 1, total)
+        val width = end.toString().length
+        val budget = minOf(maxChars, MAX_BUDGET_CHARS)
+
+        val body = StringBuilder()
+        var last = start - 1
+        for (n in start..end) {
+            val row = n.toString().padStart(width) + "| " + lines[n - 1] + "\n"
+            if (body.length + row.length > budget && last >= start) break
+            body.append(row.take(budget))
+            last = n
+        }
+        val cut = last < end
+        val head = "Строки $start-$last из $totalLabel"
+        val tail = when {
+            cut -> "…сокращено по размеру, продолжай с start_line=${last + 1}"
+            last < total -> "…дальше есть строки, продолжай с start_line=${last + 1}"
+            else -> ""
+        }
+        val out = buildString {
+            appendLine(head)
+            append(body)
+            if (tail.isNotEmpty()) append(tail)
+        }.trimEnd()
+        return ShapedResponse(out, cut || last < total, last - start + 1)
+    }
+}
+
+/**
  * Превращает ответ API в компактный текст для модели.
  * Полный JSON остаётся в коннекторе; в контекст уходит только выборка.
  */
