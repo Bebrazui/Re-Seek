@@ -264,6 +264,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var contextHeaderSent = false
     private var lastSentReasoningLevel = -1
     private var uiSpecSent = false
+    private var pendingAgentDisabledNotice = false
     private var automationModeActive = false
 
     var streaming by mutableStateOf(false)
@@ -385,6 +386,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { liveReactionBank.mirrorExistingToMirror() }
+            runCatching { pruneOldAttachments() }
         }
         viewModelScope.launch {
             container.shumeiStore.initializeOfficialSdk()
@@ -796,6 +798,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val resolvedLabel = when {
             answer is UiBlockAnswer.EnableAgent && answer.accepted ->
                 AppI18n.s("Режим агента включён", "Agent mode enabled")
+            answer is UiBlockAnswer.EnableAgent && !answer.accepted ->
+                AppI18n.s("Режим агента отклонён", "Agent mode declined")
             promptText != null -> promptText.take(80)
             answer is UiBlockAnswer.Confirm && !answer.accepted ->
                 block.cancelLabel.ifBlank { AppI18n.s("Отменено", "Cancelled") }
@@ -815,15 +819,23 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         messages[messageIndex] = message.copy(uiBlocks = updatedBlocks, blocks = updatedStreamBlocks)
         if (answer is UiBlockAnswer.EnableAgent && answer.accepted) {
             agentEnabled = true
+            pendingAgentDisabledNotice = false
             if (ResearchLevels.isActive(researchLevel)) {
                 researchLevel = ResearchLevels.MIN_LEVEL
                 container.uiPrefs.setResearchLevel(ResearchLevels.MIN_LEVEL)
             }
         }
-        if (promptText != null) {
+        val effectiveReply = promptText ?: if (answer is UiBlockAnswer.EnableAgent && !answer.accepted) {
+            pendingAgentDisabledNotice = false
+            AppI18n.s(
+                "[СИСТЕМА] Пользователь отклонил включение режима агента. Ты не в режиме агента — ответь без вызова команд.",
+                "[SYSTEM] User declined enabling agent mode. You are not in agent mode — answer without calling commands."
+            )
+        } else null
+        if (effectiveReply != null) {
             prompt = ""
             quotedText = null
-            prompt = promptText
+            prompt = effectiveReply
             sendPrompt()
         }
     }
@@ -953,7 +965,82 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    private var lastChallengeReplayPrompt: String? = null
+
     private fun handleChatException(e: Exception, fallbackMessage: String) {
+        if (e is DeepSeekBizException && (e.bizCode == 40303 || e.bizCode == 40304)) {
+            if (e.bizCode == 40304) {
+                errorText = AppI18n.s(
+                    "Не удалось пройти проверку. Попробуйте ещё раз.",
+                    "Verification failed. Please try again."
+                )
+                return
+            }
+            val raw = e.rawBody.orEmpty()
+            val challengeJson = runCatching { org.json.JSONObject(raw) }.getOrNull()
+            val dataObj = challengeJson?.optJSONObject("data")
+            val bizData = dataObj?.optJSONObject("biz_data") ?: dataObj ?: challengeJson
+            val challengeId = bizData?.optString("challenge_id")?.takeIf { it.isNotBlank() }
+            val provider = bizData?.optString("provider").orEmpty()
+            val extras = bizData?.optJSONObject("extras")
+            errorText = AppI18n.s(
+                "Сервер запросил проверку — пройдите её в открывшемся окне.",
+                "Server requested verification — please complete it in the dialog."
+            )
+            val isHCaptcha = provider.equals("hcaptcha", ignoreCase = true) ||
+                raw.contains("hcaptcha", ignoreCase = true)
+            viewModelScope.launch {
+                runCatching {
+                    val responseJson = if (isHCaptcha) {
+                        val rqData = extras?.optString("rqdata")?.takeIf { it.isNotBlank() }
+                        val token = container.hcaptchaCoordinator.awaitToken(rqData = rqData)
+                        org.json.JSONObject().apply {
+                            put("provider", "hcaptcha")
+                            if (challengeId != null) put("challenge_id", challengeId)
+                            put("hcaptcha_token", token)
+                        }
+                    } else {
+                        val devId = container.shumeiStore.read().deviceId
+                        val verification = container.shumeiCaptchaCoordinator.awaitVerification(
+                            region = "GLOBAL",
+                            deviceId = devId
+                        )
+                        org.json.JSONObject().apply {
+                            put("provider", "shumei")
+                            if (challengeId != null) put("challenge_id", challengeId)
+                            put(
+                                "shumei_verification",
+                                org.json.JSONObject()
+                                    .put("rid", verification.rid)
+                                    .put("region", verification.region)
+                            )
+                            if (devId.startsWith("B")) put("shumei_device_id", devId)
+                        }
+                    }
+                    android.util.Base64.encodeToString(
+                        responseJson.toString().toByteArray(Charsets.UTF_8),
+                        android.util.Base64.NO_WRAP
+                    )
+                }.onSuccess { encoded ->
+                    container.transport.pendingChallengeResponse = encoded
+                    val replayText = lastChallengeReplayPrompt
+                    lastChallengeReplayPrompt = null
+                    if (!replayText.isNullOrBlank()) {
+                        errorText = null
+                        prompt = replayText
+                        sendPrompt()
+                    } else {
+                        errorText = AppI18n.s(
+                            "Проверка пройдена. Повторите отправку сообщения.",
+                            "Verification completed. Please resend your message."
+                        )
+                    }
+                }.onFailure { err ->
+                    errorText = err.message ?: e.message ?: fallbackMessage
+                }
+            }
+            return
+        }
         val parsed = ServerLimitErrorParser.parseException(e, serverChatStatus)
         if (parsed != null) {
             limitError = parsed
@@ -1465,6 +1552,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun toggleAgentMode() {
         val next = !agentEnabled
         agentEnabled = next
+        pendingAgentDisabledNotice = !next
         if (next && ResearchLevels.isActive(researchLevel)) {
             researchLevel = ResearchLevels.MIN_LEVEL
             container.uiPrefs.setResearchLevel(ResearchLevels.MIN_LEVEL)
@@ -1869,6 +1957,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (streaming || uploadingAny) return
         val typedText = prompt.trim()
         if (typedText.isBlank() && readyAttachments.isEmpty()) return
+        lastChallengeReplayPrompt = typedText
         if (hasContainerAttachments && !agentEnabled) {
             toggleAgentMode()
         }
@@ -1988,9 +2077,17 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     private fun buildStandardOutgoingPrompt(userText: String): String {
         val reasoningBlock = consumeReasoningDirective()
+        val agentOffNotice = if (pendingAgentDisabledNotice) {
+            pendingAgentDisabledNotice = false
+            AppI18n.s(
+                "[СИСТЕМА] Режим агента отключён пользователем. Не вызывай команды терминала и инструменты агента.",
+                "[SYSTEM] Agent mode was disabled by the user. Do not call terminal commands or agent tools."
+            )
+        } else ""
         if (contextHeaderSent) {
             val prefixParts = mutableListOf<String>()
             if (reasoningBlock.isNotEmpty()) prefixParts += reasoningBlock
+            if (agentOffNotice.isNotEmpty()) prefixParts += agentOffNotice
             if (!uiSpecSent) {
                 uiSpecSent = true
                 prefixParts += ChatUiBlocks.promptSpec()
@@ -2004,6 +2101,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         contextHeaderSent = true
         val parts = mutableListOf<String>()
         if (reasoningBlock.isNotEmpty()) parts += reasoningBlock
+        if (agentOffNotice.isNotEmpty()) parts += agentOffNotice
         if (!uiSpecSent) {
             uiSpecSent = true
             parts += ChatUiBlocks.promptSpec()
@@ -2727,17 +2825,113 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         speakingMessageId = null
     }
 
-    fun currentStreamStageLabel(): String {
-        if (!streaming) return ""
-        if (streamStageOverride.isNotBlank()) return streamStageOverride
-        val active = activeAssistantIndex?.let { messages.getOrNull(it) }
-        return when {
-            active != null && active.text.isNotEmpty() -> AppI18n.s("Пишет…", "Writing…")
-            active != null && active.searchSummary.isNotEmpty() -> AppI18n.s("Ищет…", "Searching…")
-            active != null && active.thinking.isNotEmpty() -> AppI18n.s("Думает…", "Thinking…")
-            searchEnabled -> AppI18n.s("Поиск…", "Searching…")
-            thinkingEnabled -> AppI18n.s("Анализ…", "Thinking…")
-            else -> AppI18n.s("Обработка...", "Thinking...")
+    private fun pruneOldAttachments(maxAgeMs: Long = 7L * 24L * 60L * 60L * 1000L) {
+        val root = File(appContext.filesDir, "attachments")
+        if (!root.isDirectory) return
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        root.listFiles()?.forEach { entry ->
+            if (entry.lastModified() < cutoff) {
+                runCatching { entry.deleteRecursively() }
+            }
+        }
+    }
+
+    var dictating by mutableStateOf(false)
+        private set
+    var dictationFinishing by mutableStateOf(false)
+        private set
+    var dictationLevel by mutableStateOf(0f)
+        private set
+    var dictationPartial by mutableStateOf("")
+        private set
+    private var dictationJob: Job? = null
+    private var dictationAsr: AsrStreamSession? = null
+
+    fun startDictation() {
+        if (dictating || dictationFinishing || streaming) return
+        val basePrompt = prompt
+        dictating = true
+        dictationFinishing = false
+        dictationLevel = 0f
+        dictationPartial = ""
+        errorText = null
+        val lang = if (isEnglishUi) "en" else "ru"
+        val capture = LiveMicrophoneCapture()
+        val asr = voiceRepo.startAsrSession(
+            preferredLanguage = lang,
+            onPartialText = { partial ->
+                if (dictating || dictationFinishing) {
+                    dictationPartial = partial
+                }
+            },
+            onFailure = { err ->
+                if (dictating) {
+                    dictating = false
+                    dictationFinishing = false
+                    dictationLevel = 0f
+                    errorText = err.message ?: AppI18n.s("Сбой голосового ввода", "Voice input error")
+                }
+            }
+        )
+        dictationAsr = asr
+        dictationJob?.cancel()
+        dictationJob = viewModelScope.launch {
+            try {
+                asr.awaitOpen(timeoutMs = 3_500L)
+                capture.streamFrames { pcmBytes, rms ->
+                    if (!dictating) return@streamFrames
+                    dictationLevel = kotlin.math.sqrt((rms * 3.5f).coerceIn(0f, 1f))
+                    asr.sendPcmChunk(pcmBytes)
+                }
+            } catch (_: CancellationException) {
+                // stopped
+            } catch (e: Exception) {
+                errorText = e.message ?: AppI18n.s("Ошибка доступа к микрофону", "Microphone access error")
+                dictating = false
+                dictationFinishing = false
+                dictationLevel = 0f
+                asr.cancel()
+            }
+        }
+        // Keep basePrompt referenced cleanly via stopDictation
+        dictationBasePrompt = basePrompt
+    }
+
+    private var dictationBasePrompt: String = ""
+
+    fun stopDictation(cancel: Boolean) {
+        if (!dictating && !dictationFinishing) return
+        val asr = dictationAsr
+        val job = dictationJob
+        dictationAsr = null
+        dictationJob = null
+        dictating = false
+        dictationLevel = 0f
+        if (cancel || asr == null) {
+            dictationFinishing = false
+            dictationPartial = ""
+            job?.cancel()
+            asr?.cancel()
+            return
+        }
+        dictationFinishing = true
+        job?.cancel()
+        viewModelScope.launch {
+            val res = runCatching { asr.finishAndAwait(timeoutMs = 3_000L) }.getOrNull()
+            val text = (res?.transcript?.takeIf { it.isNotBlank() } ?: dictationPartial).trim()
+            if (text.isNotEmpty()) {
+                val base = dictationBasePrompt
+                onPromptChanged(if (base.isBlank()) text else "${base.trimEnd()} $text")
+            } else if (!res?.errorMessage.isNullOrBlank()) {
+                val msg = res?.errorMessage.orEmpty()
+                errorText = if (msg.contains("No content recognized", ignoreCase = true)) {
+                    AppI18n.s("Речь не распознана", "No speech recognized")
+                } else {
+                    msg
+                }
+            }
+            dictationPartial = ""
+            dictationFinishing = false
         }
     }
 

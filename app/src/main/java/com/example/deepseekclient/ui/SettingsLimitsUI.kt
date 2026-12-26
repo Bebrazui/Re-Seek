@@ -219,105 +219,96 @@ internal fun SettingsSectionMenu(
     val exhaustedCount = serverStatus?.exhaustedQuotas?.size ?: 0
     val isMuted = serverStatus?.mute?.isActive(nowMs) == true
 
-    val limitsSubtitle = when {
-        loadingServerStatus && serverStatus == null -> tr("Проверка статуса сервера...", "Checking server status...")
-        isMuted -> tr("Аккаунт временно ограничен сервером", "Account temporarily muted by server")
-        exhaustedCount > 0 -> tr("Исчерпано серверных квот: $exhaustedCount", "Exhausted server quotas: $exhaustedCount")
-        serverStatus != null && limitsEnabled -> tr("Сервер доступен · локальные лимиты вкл.", "Server available · local limits on")
-        serverStatus != null -> tr("Серверных ограничений нет", "No active server limits")
-        limitsEnabled -> tr("Локальные лимиты включены", "Local token limits enabled")
-        else -> tr("Серверные квоты и локальные пороги", "Server quotas and local budgets")
+    val generalValue = when (appLanguage) {
+        AppLanguage.SYSTEM -> tr("Система", "System")
+        AppLanguage.RU -> "Русский"
+        AppLanguage.EN -> "English"
     }
-
-    val generalSubtitle = buildString {
-        append(
-            when (appLanguage) {
-                AppLanguage.SYSTEM -> tr("Системный", "System")
-                AppLanguage.RU -> "Русский"
-                AppLanguage.EN -> "English"
-            }
-        )
-        append(" · ")
-        append("${(uiScale * 100).toInt()}%")
+    val liveValue = when {
+        liveReactionsPreparing -> "$liveReactionsDone/$liveReactionsTotalCount"
+        liveReactionsTotalCount > 0 -> "$liveReactionsReadyCount/$liveReactionsTotalCount"
+        else -> ""
     }
-
-    val usageSubtitle = if (tokenStats.hasAnyData) {
-        tr(
-            "${formatCompactTokensPublic(tokenStats.totalTokens)} токенов · ${tokenStats.totalRequests} запр.",
-            "${formatCompactTokensPublic(tokenStats.totalTokens)} tokens · ${tokenStats.totalRequests} req"
-        )
-    } else {
-        tr("Расход токенов за 5ч, неделю и месяц", "Token usage for 5h, week, and month")
+    val limitsValue = when {
+        loadingServerStatus && serverStatus == null -> "…"
+        isMuted -> tr("Ограничен", "Muted")
+        exhaustedCount > 0 -> tr("Лимит: $exhaustedCount", "Limit: $exhaustedCount")
+        limitsEnabled -> tr("Вкл", "On")
+        else -> ""
     }
+    val usageValue = if (tokenStats.hasAnyData) formatCompactTokensPublic(tokenStats.totalTokens) else ""
+    val memoryValue = if (autoMemoryCount > 0) "$autoMemoryCount" else ""
 
-    val memorySubtitle = when {
-        autoMemoryCount > 0 -> tr("Автофактов: $autoMemoryCount", "Auto facts: $autoMemoryCount")
-        hasUserMemory -> tr("Заданы заметки о пользователе", "Custom user notes saved")
-        else -> tr("Постоянные заметки и автопамять", "Persistent notes and auto-memory")
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        SettingsGroup(title = tr("Приложение", "App")) {
+            SettingsMenuRow(
+                icon = AppIcons.Settings,
+                title = SettingsSection.GENERAL.displayTitle(),
+                value = generalValue,
+                onClick = { onSelect(SettingsSection.GENERAL) }
+            )
+            HorizontalDivider(color = du.borderSubtle, modifier = Modifier.padding(start = 50.dp))
+            SettingsMenuRow(
+                icon = AppIcons.VoiceLive,
+                title = SettingsSection.LIVE.displayTitle(),
+                value = liveValue,
+                onClick = { onSelect(SettingsSection.LIVE) }
+            )
+            HorizontalDivider(color = du.borderSubtle, modifier = Modifier.padding(start = 50.dp))
+            SettingsMenuRow(
+                icon = AppIcons.Folder,
+                title = SettingsSection.PICKERS.displayTitle(),
+                value = "",
+                onClick = { onSelect(SettingsSection.PICKERS) }
+            )
+        }
+
+        SettingsGroup(title = tr("Данные и лимиты", "Data & limits")) {
+            SettingsMenuRow(
+                icon = AppIcons.Gauge,
+                title = SettingsSection.LIMITS.displayTitle(),
+                value = limitsValue,
+                accentTint = if (isMuted || exhaustedCount > 0) du.accentDanger else null,
+                onClick = { onSelect(SettingsSection.LIMITS) }
+            )
+            HorizontalDivider(color = du.borderSubtle, modifier = Modifier.padding(start = 50.dp))
+            SettingsMenuRow(
+                icon = AppIcons.BarChart,
+                title = SettingsSection.USAGE.displayTitle(),
+                value = usageValue,
+                onClick = { onSelect(SettingsSection.USAGE) }
+            )
+            HorizontalDivider(color = du.borderSubtle, modifier = Modifier.padding(start = 50.dp))
+            SettingsMenuRow(
+                icon = AppIcons.Think,
+                title = SettingsSection.MEMORY.displayTitle(),
+                value = memoryValue,
+                onClick = { onSelect(SettingsSection.MEMORY) }
+            )
+        }
     }
+}
 
-    val pickersSubtitle = tr(
-        "Фото и файлы для вложений",
-        "Photo and file pickers for attachments"
-    )
-
-    val liveSubtitle = when {
-        liveReactionsPreparing -> tr(
-            "Подготовка реакций: $liveReactionsDone/$liveReactionsTotalCount",
-            "Preparing reactions: $liveReactionsDone/$liveReactionsTotalCount"
-        )
-        liveReactionsEnabled && liveReactionsTotalCount > 0 && liveReactionsReadyCount == liveReactionsTotalCount -> tr(
-            "Быстрые реакции: готово $liveReactionsReadyCount/$liveReactionsTotalCount",
-            "Quick reactions: ready $liveReactionsReadyCount/$liveReactionsTotalCount"
-        )
-        liveReactionsEnabled -> tr(
-            "Быстрые реакции: $liveReactionsReadyCount/$liveReactionsTotalCount",
-            "Quick reactions: $liveReactionsReadyCount/$liveReactionsTotalCount"
-        )
-        else -> tr(
-            "Быстрые реакции и поддакивания",
-            "Quick reactions and backchannels"
-        )
-    }
-
+@Composable
+private fun SettingsGroup(
+    title: String,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
+) {
+    val du = MaterialTheme.deepUpgrade
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsMenuRow(
-            icon = AppIcons.Settings,
-            title = SettingsSection.GENERAL.displayTitle(),
-            subtitle = generalSubtitle,
-            onClick = { onSelect(SettingsSection.GENERAL) }
+        Text(
+            text = title,
+            color = du.textMuted,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 4.dp)
         )
-        SettingsMenuRow(
-            icon = AppIcons.VoiceLive,
-            title = SettingsSection.LIVE.displayTitle(),
-            subtitle = liveSubtitle,
-            onClick = { onSelect(SettingsSection.LIVE) }
-        )
-        SettingsMenuRow(
-            icon = AppIcons.Gauge,
-            title = SettingsSection.LIMITS.displayTitle(),
-            subtitle = limitsSubtitle,
-            accentTint = if (isMuted || exhaustedCount > 0) du.accentDanger else null,
-            onClick = { onSelect(SettingsSection.LIMITS) }
-        )
-        SettingsMenuRow(
-            icon = AppIcons.BarChart,
-            title = SettingsSection.USAGE.displayTitle(),
-            subtitle = usageSubtitle,
-            onClick = { onSelect(SettingsSection.USAGE) }
-        )
-        SettingsMenuRow(
-            icon = AppIcons.Think,
-            title = SettingsSection.MEMORY.displayTitle(),
-            subtitle = memorySubtitle,
-            onClick = { onSelect(SettingsSection.MEMORY) }
-        )
-        SettingsMenuRow(
-            icon = AppIcons.Folder,
-            title = SettingsSection.PICKERS.displayTitle(),
-            subtitle = pickersSubtitle,
-            onClick = { onSelect(SettingsSection.PICKERS) }
-        )
+        Surface(
+            shape = RoundedCornerShape(ThemeTokens.RadiusXl),
+            color = du.bgSurface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(content = content)
+        }
     }
 }
 
@@ -325,71 +316,49 @@ internal fun SettingsSectionMenu(
 private fun SettingsMenuRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    value: String,
     accentTint: Color? = null,
     onClick: () -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
-    Surface(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(ThemeTokens.RadiusLg))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(ThemeTokens.RadiusLg),
-        color = du.bgSurface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = accentTint?.copy(alpha = 0.55f) ?: du.borderSubtle
-        )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
-                    .background(du.bgCode),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accentTint ?: du.textPrimary,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = title,
-                    color = du.textPrimary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    color = accentTint ?: du.textMuted,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Icon(
-                imageVector = AppIcons.ChevronRight,
-                contentDescription = null,
-                tint = du.textDim,
-                modifier = Modifier.size(16.dp)
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = accentTint ?: du.textPrimary,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = title,
+            color = du.textPrimary,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (value.isNotEmpty()) {
+            Text(
+                text = value,
+                color = accentTint ?: du.textMuted,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                softWrap = false
             )
         }
+        Icon(
+            imageVector = AppIcons.ChevronRight,
+            contentDescription = null,
+            tint = du.textDim,
+            modifier = Modifier.size(16.dp)
+        )
     }
 }
 
@@ -447,7 +416,7 @@ internal fun ServerLimitsSectionContent(
                             "Обновлено в ${formatTimeClock(ts)}",
                             "Updated at ${formatTimeClock(ts)}"
                         )
-                    } ?: tr("Данные с /api/v0/chat/status", "Live data from /api/v0/chat/status")
+                    } ?: tr("Нажмите «Обновить»", "Tap Refresh")
                     Text(
                         text = checkedLabel,
                         color = du.textMuted,
@@ -596,21 +565,6 @@ internal fun ServerLimitsSectionContent(
                     }
                 }
             }
-            serverStatus?.callProbeSummary?.takeIf { it.isNotBlank() }?.let { probe ->
-                HorizontalDivider(color = du.borderSubtle)
-                Text(
-                    text = tr("Доступность звонка", "Call availability"),
-                    color = du.textPrimary,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = probe,
-                    color = du.textMuted,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                )
-            }
         }
     }
 
@@ -655,44 +609,6 @@ internal fun ServerLimitsSectionContent(
 
             HorizontalDivider(color = du.borderSubtle)
             localLimitControls()
-        }
-    }
-
-    // 3. Official client protocol caps reference
-    Surface(
-        shape = RoundedCornerShape(ThemeTokens.RadiusXl),
-        color = du.bgSurface,
-        border = BorderStroke(1.dp, du.borderSubtle),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = tr("Ограничения протокола", "Protocol limits"),
-                color = du.textPrimary,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            ProtocolCapRow(
-                label = tr("Контекст истории и файлов", "History & files context"),
-                value = "61 440 " + tr("токенов", "tokens")
-            )
-            ProtocolCapRow(
-                label = tr("Файлов на диалог", "Files per chat"),
-                value = "50"
-            )
-            ProtocolCapRow(
-                label = tr("Макс. размер файла", "Max file size"),
-                value = "100 " + tr("МиБ", "MiB")
-            )
-            ProtocolCapRow(
-                label = tr("Закрепленных чатов", "Pinned chats"),
-                value = "99"
-            )
         }
     }
 }

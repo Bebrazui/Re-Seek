@@ -2,13 +2,16 @@ package com.example.deepseekclient.assist
 
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -216,6 +219,32 @@ internal fun AssistOverlayContent(
     var searchEnabled by remember { mutableStateOf(false) }
     var activeSession by remember { mutableStateOf<ChatSession?>(null) }
     var streamJob by remember { mutableStateOf<Job?>(null) }
+    var attachedFileId by remember { mutableStateOf<String?>(null) }
+    var attachedFileName by remember { mutableStateOf<String?>(null) }
+    var uploadingAttachment by remember { mutableStateOf(false) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        uploadingAttachment = true
+        errorText = null
+        scope.launch {
+            runCatching {
+                val (name, _) = container.fileUploadRepo.resolveLocalFileInfo(uri)
+                attachedFileName = name
+                container.fileUploadRepo.uploadFromUri(uri, thinkingEnabled = thinkingEnabled)
+            }.onSuccess { dto ->
+                attachedFileId = dto.id
+                attachedFileName = dto.fileName.ifBlank { attachedFileName ?: "файл" }
+            }.onFailure { e ->
+                attachedFileId = null
+                attachedFileName = null
+                errorText = e.message ?: AppI18n.s("Не удалось загрузить файл", "Failed to upload file")
+            }
+            uploadingAttachment = false
+        }
+    }
 
     val isAuthenticated = remember {
         container.sessions.bearerToken()?.isNotBlank() == true
@@ -246,9 +275,13 @@ internal fun AssistOverlayContent(
 
     fun sendQuickPrompt() {
         val text = prompt.trim()
-        if (text.isEmpty() || streaming) return
+        val refIds = listOfNotNull(attachedFileId)
+        if ((text.isEmpty() && refIds.isEmpty()) || streaming || uploadingAttachment) return
+        val sendText = text.ifEmpty { AppI18n.s("Изучи прикреплённый файл.", "Analyze the attached file.") }
         prompt = ""
-        sentPrompt = text
+        attachedFileId = null
+        attachedFileName = null
+        sentPrompt = sendText
         responseText = ""
         thinkingText = ""
         errorText = null
@@ -261,7 +294,8 @@ internal fun AssistOverlayContent(
                 val sess = activeSession ?: container.chatRepo.createSession().also { activeSession = it }
                 container.chatRepo.sendReduced(
                     session = sess,
-                    prompt = text,
+                    prompt = sendText,
+                    refFileIds = refIds,
                     thinkingEnabled = thinkingEnabled,
                     searchEnabled = searchEnabled
                 ) { event, snapshot ->
@@ -568,6 +602,51 @@ internal fun AssistOverlayContent(
 
                     AnimatedHairlineDivider(color = dividerColor, progress = dividerScaleX)
 
+                    if (attachedFileName != null || uploadingAttachment) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Paperclip,
+                                contentDescription = null,
+                                tint = du.textMuted,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (uploadingAttachment) {
+                                    tr("Загрузка: ${attachedFileName ?: "файл"}…", "Uploading: ${attachedFileName ?: "file"}…")
+                                } else {
+                                    attachedFileName.orEmpty()
+                                },
+                                color = du.textBody,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!uploadingAttachment) {
+                                IconButton(
+                                    onClick = {
+                                        attachedFileId = null
+                                        attachedFileName = null
+                                    },
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Close,
+                                        contentDescription = tr("Убрать", "Remove"),
+                                        tint = du.textMuted,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Input row
                     Row(
                         modifier = Modifier
@@ -579,6 +658,18 @@ internal fun AssistOverlayContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(ThemeTokens.SpacingSm)
                     ) {
+                        IconButton(
+                            onClick = { filePicker.launch(arrayOf("image/*", "*/*")) },
+                            enabled = isAuthenticated && !streaming && !uploadingAttachment,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Add,
+                                contentDescription = tr("Прикрепить файл или фото", "Attach file or photo"),
+                                tint = du.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -606,7 +697,7 @@ internal fun AssistOverlayContent(
                             )
                         }
 
-                        if (!streaming && prompt.isBlank()) {
+                        if (!streaming && prompt.isBlank() && attachedFileId == null) {
                             IconButton(
                                 onClick = { onOpenFullApp(null, ReSeekWidgetActions.ACTION_TEMP_CHAT) },
                                 modifier = Modifier.size(34.dp)

@@ -52,10 +52,12 @@ class InteractiveHCaptchaCoordinator(
 ) {
     var isVisible by mutableStateOf(false)
         private set
+    private var activeRqData by mutableStateOf<String?>(null)
     private var pending: CompletableDeferred<String>? = null
 
-    suspend fun awaitToken(): String = withContext(Dispatchers.Main.immediate) {
+    suspend fun awaitToken(rqData: String? = null): String = withContext(Dispatchers.Main.immediate) {
         pending?.cancel()
+        activeRqData = rqData?.takeIf { it.isNotBlank() }
         val deferred = CompletableDeferred<String>()
         pending = deferred
         isVisible = true
@@ -63,6 +65,7 @@ class InteractiveHCaptchaCoordinator(
             deferred.await()
         } finally {
             isVisible = false
+            activeRqData = null
             if (pending === deferred) pending = null
         }
     }
@@ -84,12 +87,14 @@ class InteractiveHCaptchaCoordinator(
 
     internal fun currentSiteKey(): String = siteKey
     internal fun currentLocale(): String = locale
+    internal fun currentRqData(): String? = activeRqData
 }
 
 private class HCaptchaJsBridge(
     private val mainHandler: Handler,
     private val siteKey: String,
     private val locale: String,
+    private val rqData: String?,
     private val onLoaded: () -> Unit,
     private val onPass: (String) -> Unit,
     private val onError: (Int) -> Unit
@@ -104,6 +109,7 @@ private class HCaptchaJsBridge(
         .put("sentry", false)
         .put("jsSrc", "https://js.hcaptcha.com/1/api.js")
         .put("host", "$siteKey.android-sdk.hcaptcha.com")
+        .apply { if (!rqData.isNullOrBlank()) put("rqdata", rqData) }
         .toString()
 
     @JavascriptInterface
@@ -242,6 +248,7 @@ fun HCaptchaDialog(coordinator: InteractiveHCaptchaCoordinator) {
                         mainHandler = Handler(Looper.getMainLooper()),
                         siteKey = siteKey,
                         locale = coordinator.currentLocale(),
+                        rqData = coordinator.currentRqData(),
                         onLoaded = {
                             Log.i("DeepSeekCaptcha", "hCaptcha loaded")
                             loading = false
@@ -314,6 +321,9 @@ private const val HCAPTCHA_HTML = """<!DOCTYPE HTML>
         },
         'open-callback': function() { BridgeObject.onOpen(); }
       });
+      if (bridgeConfig.rqdata) {
+        hcaptcha.setData(hCaptchaID, { rqdata: bridgeConfig.rqdata });
+      }
       BridgeObject.onLoaded();
     } catch (e) {
       BridgeObject.onError(29);

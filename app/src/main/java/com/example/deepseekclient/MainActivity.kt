@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
         val openSessionId = intent?.getStringExtra(AssistOverlayActivity.EXTRA_OPEN_SESSION_ID)
         if (!openSessionId.isNullOrBlank()) {
             intent.removeExtra(AssistOverlayActivity.EXTRA_OPEN_SESSION_ID)
+            viewModel.dismissSplash()
             viewModel.loadSessionHistory(openSessionId)
         }
         val uri = intent?.data

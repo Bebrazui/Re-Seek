@@ -1,5 +1,10 @@
 package com.example.deepseekclient.ui
 
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 
@@ -71,6 +76,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -104,6 +112,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -160,40 +169,6 @@ import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
-
-data class StarterPromptItem(val label: String, val prompt: String)
-
-@Composable
-fun deepUpgradeStarterPrompts(): List<StarterPromptItem> = listOf(
-    StarterPromptItem(
-        label = tr("Разобрать и улучшить код", "Review & improve code"),
-        prompt = tr(
-            "Разбери этот код, найди узкие места и предложи чистый рефакторинг:\n\n",
-            "Review this code, spot bottlenecks, and suggest a clean refactoring:\n\n"
-        )
-    ),
-    StarterPromptItem(
-        label = tr("Сравнить варианты", "Compare options"),
-        prompt = tr(
-            "Сравни два подхода в таблице с плюсами, минусами и итоговой рекомендацией: ",
-            "Compare these two approaches in a table with pros, cons, and a recommendation: "
-        )
-    ),
-    StarterPromptItem(
-        label = tr("Составить пошаговый план", "Step-by-step plan"),
-        prompt = tr(
-            "Составь чёткий пошаговый план действий для задачи: ",
-            "Create a clear step-by-step action plan for: "
-        )
-    ),
-    StarterPromptItem(
-        label = tr("Объяснить простыми словами", "Explain simply"),
-        prompt = tr(
-            "Объясни простыми словами и на коротком примере, как работает ",
-            "Explain simply with a short example how this works: "
-        )
-    )
-)
 
 @Composable
 private fun rotatingComposerPrompts(): List<String> = listOf(
@@ -995,6 +970,7 @@ fun EmptyChatStage(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DeepUpgradeComposer(
     prompt: String,
@@ -1002,6 +978,7 @@ fun DeepUpgradeComposer(
     attachments: List<ChatAttachment>,
     onRemoveAttachment: (String) -> Unit,
     onToggleAttachmentTarget: (String) -> Unit = {},
+    onPasteUris: (List<android.net.Uri>) -> Unit = {},
     onOpenAttachSheet: () -> Unit,
     quotedText: String? = null,
     onClearQuote: () -> Unit = {},
@@ -1017,6 +994,13 @@ fun DeepUpgradeComposer(
     onToggleAgent: () -> Unit,
     streaming: Boolean,
     enabledSkills: List<com.example.deepseekclient.data.skills.SkillEntry> = emptyList(),
+    dictating: Boolean = false,
+    dictationFinishing: Boolean = false,
+    dictationLevel: Float = 0f,
+    dictationPartial: String = "",
+    onStartDictation: () -> Unit = {},
+    onCancelDictation: () -> Unit = {},
+    onFinishDictation: () -> Unit = {},
     onOpenLiveVoice: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit
@@ -1054,19 +1038,16 @@ fun DeepUpgradeComposer(
         if (slashQuery == null) emptyList()
         else com.example.deepseekclient.data.SlashCommands.filterSuggestions(slashQuery, enabledSkills)
     }
-    var promptFieldValue by remember {
-        mutableStateOf(
-            androidx.compose.ui.text.input.TextFieldValue(
-                text = prompt,
-                selection = androidx.compose.ui.text.TextRange(prompt.length)
-            )
-        )
+    val promptState = rememberTextFieldState(initialText = prompt)
+    LaunchedEffect(promptState) {
+        snapshotFlow { promptState.text.toString() }.collect { text ->
+            if (text != prompt) onPromptChange(text)
+        }
     }
-    if (promptFieldValue.text != prompt) {
-        promptFieldValue = androidx.compose.ui.text.input.TextFieldValue(
-            text = prompt,
-            selection = androidx.compose.ui.text.TextRange(prompt.length)
-        )
+    LaunchedEffect(prompt) {
+        if (promptState.text.toString() != prompt) {
+            promptState.setTextAndPlaceCursorAtEnd(prompt)
+        }
     }
 
     Column(
@@ -1222,12 +1203,86 @@ fun DeepUpgradeComposer(
                     }
                 }
 
-                Box(
+                AnimatedVisibility(
+                    visible = dictating || dictationFinishing,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(160))
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (dictationPartial.isNotBlank()) {
+                            Text(
+                                text = dictationPartial,
+                                color = du.textPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 2.dp)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = du.bgSurfaceSub,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onCancelDictation)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = AppIcons.Close,
+                                        contentDescription = tr("Отмена", "Cancel"),
+                                        tint = du.textMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            DictationWaveform(
+                                level = if (dictationFinishing) 0.1f else dictationLevel,
+                                modifier = Modifier.weight(1f).height(28.dp)
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = du.textPrimary,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = !dictationFinishing, onClick = onFinishDictation)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (dictationFinishing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = du.bgPage
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = AppIcons.Check,
+                                            contentDescription = tr("Готово", "Done"),
+                                            tint = du.bgPage,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!dictating && !dictationFinishing) Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 2.dp, vertical = 4.dp)
                 ) {
-                    if (prompt.isEmpty()) {
+                    if (promptState.text.isEmpty()) {
                         Text(
                             text = tr("Сообщение для DeepSeek", "Message DeepSeek"),
                             color = du.textDim,
@@ -1236,22 +1291,40 @@ fun DeepUpgradeComposer(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    val receiveContentListener = remember(onPasteUris) {
+                        ReceiveContentListener { transferableContent ->
+                            if (!transferableContent.hasMediaType(MediaType.Image)) {
+                                return@ReceiveContentListener transferableContent
+                            }
+                            val uris = mutableListOf<android.net.Uri>()
+                            val remaining = transferableContent.consume { item ->
+                                val uri = item.uri
+                                if (uri != null) {
+                                    uris += uri
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            if (uris.isNotEmpty()) {
+                                onPasteUris(uris)
+                            }
+                            remaining
+                        }
+                    }
                     BasicTextField(
-                        value = promptFieldValue,
-                        onValueChange = { next ->
-                            promptFieldValue = next
-                            if (next.text != prompt) onPromptChange(next.text)
-                        },
-                        maxLines = 6,
+                        state = promptState,
+                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
                         cursorBrush = SolidColor(du.textPrimary),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .contentReceiver(receiveContentListener)
                             .onFocusChanged { focused = it.isFocused }
                     )
                 }
 
-                Row(
+                if (!dictating && !dictationFinishing) Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1323,6 +1396,26 @@ fun DeepUpgradeComposer(
                                 0f
                             }
                         )
+                    }
+
+                    if (!streaming) {
+                        Surface(
+                            shape = CircleShape,
+                            color = du.bgSurfaceSub,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onStartDictation)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = AppIcons.Mic,
+                                    contentDescription = tr("Голосовой ввод", "Voice input"),
+                                    tint = du.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
 
                     val actionEnabled = actionMode != 1 || sendEnabled
@@ -1401,6 +1494,48 @@ fun DeepUpgradeComposer(
                     }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun DictationWaveform(
+    level: Float,
+    modifier: Modifier = Modifier
+) {
+    val du = MaterialTheme.deepUpgrade
+    val barCount = 24
+    val smooth by animateFloatAsState(
+        targetValue = level.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 80),
+        label = "dictationLevel"
+    )
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(65L)
+            tick++
+        }
+    }
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val step = size.width / barCount
+        val barWidth = (step * 0.45f).coerceAtLeast(2.dp.toPx())
+        val midY = size.height / 2f
+        val minH = 4.dp.toPx()
+        val maxH = size.height * 0.9f
+        for (i in 0 until barCount) {
+            val phase = (tick * 0.35f) + (i * 0.55f)
+            val wave = ((kotlin.math.sin(phase.toDouble()) + 1.0) * 0.5).toFloat()
+            val centerBias = 1f - kotlin.math.abs((i - (barCount - 1) / 2f) / ((barCount - 1) / 2f)) * 0.55f
+            val h = (minH + (maxH - minH) * (0.22f + smooth * 0.78f) * wave * centerBias)
+                .coerceIn(minH, maxH)
+            val x = i * step + (step - barWidth) / 2f
+            drawRoundRect(
+                color = du.textPrimary.copy(alpha = 0.45f + 0.55f * smooth),
+                topLeft = androidx.compose.ui.geometry.Offset(x, midY - h / 2f),
+                size = androidx.compose.ui.geometry.Size(barWidth, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f, barWidth / 2f)
+            )
         }
     }
 }
@@ -2660,31 +2795,7 @@ fun DeepUpgradeSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(
-                    onClick = {
-                        if (selectedSection != null) {
-                            selectedSection = null
-                        } else {
-                            onDismiss()
-                        }
-                    },
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = AppIcons.ArrowBack,
-                        contentDescription = tr("Назад", "Back"),
-                        tint = du.textPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Text(
-                    text = selectedSection?.displayTitle() ?: tr("Настройки", "Settings"),
-                    color = du.textPrimary,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                ModalPrimaryPill(tr("Сохранить", "Save")) {
+                val saveCurrentSettings = {
                     val parsedTimeout = (timeoutDraft.toIntOrNull() ?: initialTimeoutSec).coerceIn(5, 600)
                     onSave(
                         autoApprove,
@@ -2707,6 +2818,30 @@ fun DeepUpgradeSettingsScreen(
                         autoExpandThinkingDraft
                     )
                 }
+                IconButton(
+                    onClick = {
+                        if (selectedSection != null) {
+                            selectedSection = null
+                        } else {
+                            saveCurrentSettings()
+                        }
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.ArrowBack,
+                        contentDescription = tr("Назад", "Back"),
+                        tint = du.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = selectedSection?.displayTitle() ?: tr("Настройки", "Settings"),
+                    color = du.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             HorizontalDivider(color = du.borderSubtle)

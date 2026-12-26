@@ -205,23 +205,6 @@ fun LiveVoiceScreen(
                 )
             }
 
-            AnimatedVisibility(
-                visible = state.timingSummary.isNotBlank(),
-                enter = fadeIn(tween(160, easing = easeOut)) + expandVertically(tween(180, easing = easeOut)),
-                exit = fadeOut(tween(120, easing = easeOut)) + shrinkVertically(tween(140, easing = easeOut))
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = state.timingSummary,
-                        color = du.textDim,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-
             Spacer(Modifier.height(20.dp))
 
             // Captions / error stage (borderless, calm typography).

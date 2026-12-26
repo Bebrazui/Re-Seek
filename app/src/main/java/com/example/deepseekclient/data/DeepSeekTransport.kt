@@ -78,6 +78,9 @@ class DeepSeekTransport(
     fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket =
         wsClient.newWebSocket(authenticatedRequest(request), listener)
 
+    @Volatile
+    var pendingChallengeResponse: String? = null
+
     internal fun authenticatedRequest(request: Request): Request {
         if (!request.url.host.equals(baseHost, ignoreCase = true)) return request
         if (request.header("Authorization") != null) return request
@@ -85,7 +88,13 @@ class DeepSeekTransport(
         if (path == "/api/v0/users/login" || path == "/api/v0/users/login_by_mobile_sms" ||
             path == "/api/v0/users/register" || path.startsWith("/api/v0/users/register/")) return request
         val token = authTokenProvider?.invoke()?.takeIf { it.isNotBlank() } ?: return request
-        return request.newBuilder().header("Authorization", "Bearer $token").build()
+        val builder = request.newBuilder().header("Authorization", "Bearer $token")
+        val challenge = pendingChallengeResponse
+        if (!challenge.isNullOrBlank() && path in CHALLENGE_PATHS) {
+            builder.header("X-DS-Challenge-Response", challenge)
+            pendingChallengeResponse = null
+        }
+        return builder.build()
     }
 
     fun endpoint(path: String): HttpUrl = (baseUrl.trimEnd('/') + "/" + path.trimStart('/'))
@@ -93,6 +102,15 @@ class DeepSeekTransport(
 
     suspend fun execute(request: Request): Response = withContext(Dispatchers.IO) {
         unaryClient.newCall(authenticatedRequest(request)).execute()
+    }
+
+    private companion object {
+        val CHALLENGE_PATHS = setOf(
+            "/api/v0/chat/completion",
+            "/api/v0/chat/edit_message",
+            "/api/v0/chat/regenerate",
+            "/api/v0/chat/continue"
+        )
     }
 }
 

@@ -328,10 +328,15 @@ fun ChatScreen(
     }
 
     LaunchedEffect(drawerState.isOpen) {
-        if (drawerState.isOpen && !viewModel.loadingSessions &&
-            (viewModel.sessionList.isEmpty() || viewModel.sessionsError != null)
-        ) {
-            viewModel.loadSessionsPage(append = false)
+        if (drawerState.isOpen) {
+            if (!viewModel.loadingSessions &&
+                (viewModel.sessionList.isEmpty() || viewModel.sessionsError != null)
+            ) {
+                viewModel.loadSessionsPage(append = false)
+            }
+            if (viewModel.serverChatStatus == null) {
+                viewModel.refreshServerStatus(force = false)
+            }
         }
     }
 
@@ -1227,12 +1232,38 @@ private fun ChatComposerSlot(
     onOpenAttachSheet: () -> Unit,
     onOpenLiveVoice: () -> Unit
 ) {
+    val context = LocalContext.current
+    val dictationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.startDictation()
+        } else {
+            android.widget.Toast.makeText(
+                context,
+                AppI18n.s("Нет доступа к микрофону", "Microphone permission denied"),
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+    val launchVoiceInput: () -> Unit = {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            viewModel.startDictation()
+        } else {
+            dictationPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
     DeepUpgradeComposer(
         prompt = viewModel.prompt,
         onPromptChange = viewModel::onPromptChanged,
         attachments = viewModel.attachments,
         onRemoveAttachment = viewModel::removeAttachment,
         onToggleAttachmentTarget = viewModel::toggleAttachmentTarget,
+        onPasteUris = viewModel::attachUris,
         onOpenAttachSheet = onOpenAttachSheet,
         quotedText = viewModel.quotedText,
         onClearQuote = viewModel::clearQuotedText,
@@ -1251,6 +1282,13 @@ private fun ChatComposerSlot(
         onToggleAgent = viewModel::toggleAgentMode,
         streaming = viewModel.streaming,
         enabledSkills = viewModel.enabledSkillsList,
+        dictating = viewModel.dictating,
+        dictationFinishing = viewModel.dictationFinishing,
+        dictationLevel = viewModel.dictationLevel,
+        dictationPartial = viewModel.dictationPartial,
+        onStartDictation = launchVoiceInput,
+        onCancelDictation = { viewModel.stopDictation(cancel = true) },
+        onFinishDictation = { viewModel.stopDictation(cancel = false) },
         onOpenLiveVoice = onOpenLiveVoice,
         onSend = viewModel::sendPrompt,
         onStop = viewModel::stopCurrentStream

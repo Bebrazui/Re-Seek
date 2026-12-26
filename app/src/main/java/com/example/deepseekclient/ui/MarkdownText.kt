@@ -23,10 +23,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,9 +65,11 @@ import com.example.deepseekclient.data.SearchCitation
 private sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
     data class Paragraph(val text: String) : MdBlock
-    data class Quote(val text: String) : MdBlock
-    data class ListItem(val bullet: String, val text: String) : MdBlock
+    data class Quote(val text: String, val depth: Int = 1) : MdBlock
+    data class ListItem(val bullet: String, val text: String, val indent: Int = 0) : MdBlock
+    data class TaskItem(val checked: Boolean, val text: String, val indent: Int = 0) : MdBlock
     data class CodeBlock(val lang: String, val code: String) : MdBlock
+    data class MathBlock(val expr: String) : MdBlock
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MdBlock
     data object Divider : MdBlock
 }
@@ -145,18 +151,21 @@ fun MarkdownContent(
                         }
                         is MdBlock.Quote -> {
                             val rendered = rememberInlineMarkdown(block.text, du, citations)
+                            val barCount = block.depth.coerceIn(1, 4)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(IntrinsicSize.Min)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(2.5.dp)
-                                        .fillMaxHeight()
-                                        .background(du.borderFocus, RoundedCornerShape(2.dp))
-                                )
-                                Spacer(Modifier.width(10.dp))
+                                repeat(barCount) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(2.5.dp)
+                                            .fillMaxHeight()
+                                            .background(du.borderFocus, RoundedCornerShape(2.dp))
+                                    )
+                                    Spacer(Modifier.width(if (barCount > 1) 8.dp else 10.dp))
+                                }
                                 Text(
                                     text = if (isActiveTail) applyTailWordFade(rendered, du.textMuted) else rendered,
                                     color = du.textMuted,
@@ -167,12 +176,13 @@ fun MarkdownContent(
                         is MdBlock.ListItem -> {
                             val links = remember(block.text) { extractAlpineFileLinks(block.text) }
                             val rendered = rememberInlineMarkdown(block.text, du, citations)
+                            val startPad = (4 + block.indent.coerceIn(0, 4) * 16).dp
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(start = startPad),
                                     verticalAlignment = Alignment.Top
                                 ) {
                                     Text(
@@ -193,17 +203,67 @@ fun MarkdownContent(
                                     AlpineFileCard(
                                         label = link.label,
                                         path = link.path,
-                                        modifier = Modifier.padding(start = 4.dp)
+                                        modifier = Modifier.padding(start = startPad)
                                     )
                                 }
                             }
+                        }
+                        is MdBlock.TaskItem -> {
+                            val rendered = rememberInlineMarkdown(block.text, du, citations)
+                            val startPad = (4 + block.indent.coerceIn(0, 4) * 16).dp
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = startPad),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .padding(top = 2.dp, end = 8.dp)
+                                        .size(16.dp),
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = if (block.checked) du.textPrimary else Color.Transparent,
+                                    border = BorderStroke(
+                                        1.2.dp,
+                                        if (block.checked) du.textPrimary else du.borderFocus
+                                    )
+                                ) {
+                                    if (block.checked) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = du.bgSurface,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                val taskColor = if (block.checked) du.textMuted else du.textBody
+                                Text(
+                                    text = if (isActiveTail) applyTailWordFade(rendered, taskColor) else rendered,
+                                    color = taskColor,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        textDecoration = if (block.checked) TextDecoration.LineThrough else TextDecoration.None
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        is MdBlock.MathBlock -> {
+                            MarkdownMathBlock(expr = block.expr)
                         }
                         is MdBlock.Divider -> {
                             HorizontalDivider(color = du.borderSubtle, modifier = Modifier.padding(vertical = 2.dp))
                         }
                         is MdBlock.CodeBlock -> {
                             val artifactKind = ArtifactDetector.detect(block.lang, block.code)
-                            if (artifactKind != null) {
+                            if (block.lang.equals("mermaid", ignoreCase = true)) {
+                                MermaidDiagramCard(
+                                    code = block.code,
+                                    isStreaming = isActiveTail
+                                )
+                            } else if (artifactKind != null) {
                                 ArtifactCodeBlock(
                                     kind = artifactKind,
                                     lang = block.lang,
@@ -340,6 +400,365 @@ private fun StreamingBlockFadeIn(
     Box(modifier = Modifier.graphicsLayer { this.alpha = alpha.value }) {
         content()
     }
+}
+
+@Composable
+private fun MarkdownMathBlock(expr: String) {
+    val du = MaterialTheme.deepUpgrade
+    val formatted = remember(expr) { formatLatexExpr(expr) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+        color = du.bgSurfaceSub,
+        border = BorderStroke(1.dp, du.borderSubtle)
+    ) {
+        SelectionContainer {
+            Text(
+                text = formatted,
+                color = du.textPrimary,
+                fontFamily = FontFamily.Serif,
+                fontStyle = FontStyle.Italic,
+                fontSize = 16.sp,
+                lineHeight = 24.sp,
+                softWrap = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            )
+        }
+    }
+}
+
+private data class MermaidEdge(val from: String, val to: String, val label: String = "")
+
+private fun parseMermaidEdges(code: String): List<MermaidEdge> {
+    val nodeLabels = mutableMapOf<String, String>()
+    val edges = mutableListOf<MermaidEdge>()
+    val nodeDeclRe = Regex("""([A-Za-z0-9_]+)\s*(?:\[([^\]]+)\]|\(([^)]+)\)|\{([^}]+)\})""")
+    val edgeRe = Regex("""([A-Za-z0-9_]+)(?:\s*(?:\[[^\]]*\]|\([^)]*\)|\{[^}]*\}))?\s*(?:-->|==>|-.->|->)\s*(?:\|([^|]+)\|\s*)?([A-Za-z0-9_]+)(?:\s*(?:\[([^\]]+)\]|\(([^)]+)\)|\{([^}]+)\}))?""")
+
+    for (rawLine in code.lines()) {
+        val line = rawLine.trim()
+        if (line.isEmpty() || line.startsWith("%%") ||
+            line.startsWith("flowchart", ignoreCase = true) ||
+            line.startsWith("graph", ignoreCase = true) ||
+            line.startsWith("subgraph", ignoreCase = true) ||
+            line.equals("end", ignoreCase = true)
+        ) continue
+
+        for (m in nodeDeclRe.findAll(line)) {
+            val id = m.groupValues[1]
+            val lbl = m.groupValues[2].ifBlank { m.groupValues[3] }.ifBlank { m.groupValues[4] }.trim()
+            if (lbl.isNotEmpty()) nodeLabels[id] = lbl
+        }
+
+        val em = edgeRe.find(line)
+        if (em != null) {
+            val fromId = em.groupValues[1]
+            val edgeLabel = em.groupValues[2].trim()
+            val toId = em.groupValues[3]
+            val toLbl = em.groupValues[4].ifBlank { em.groupValues[5] }.ifBlank { em.groupValues[6] }.trim()
+            if (toLbl.isNotEmpty()) nodeLabels[toId] = toLbl
+            edges += MermaidEdge(
+                from = nodeLabels[fromId] ?: fromId,
+                to = nodeLabels[toId] ?: toId,
+                label = edgeLabel
+            )
+        }
+    }
+    return edges
+}
+
+@Composable
+private fun MermaidDiagramCard(code: String, isStreaming: Boolean) {
+    val du = MaterialTheme.deepUpgrade
+    val edges = remember(code) { parseMermaidEdges(code) }
+    var showRaw by remember { mutableStateOf(edges.isEmpty()) }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+        color = du.bgCode,
+        border = BorderStroke(1.dp, du.borderSubtle)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(du.bgSurface)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "mermaid",
+                    color = du.textMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace
+                )
+                if (edges.isNotEmpty()) {
+                    Text(
+                        text = if (showRaw) AppI18n.s("схема", "diagram") else AppI18n.s("код", "code"),
+                        color = du.textPrimary,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier
+                            .clickable { showRaw = !showRaw }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            HorizontalDivider(color = du.borderSubtle)
+            if (showRaw || edges.isEmpty()) {
+                SelectionContainer {
+                    Text(
+                        text = code,
+                        color = du.textPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    edges.forEach { edge ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = du.bgSurface,
+                                border = BorderStroke(1.dp, du.borderSubtle)
+                            ) {
+                                Text(
+                                    text = edge.from,
+                                    color = du.textPrimary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                if (edge.label.isNotEmpty()) {
+                                    Text(
+                                        text = edge.label,
+                                        color = du.textMuted,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                                Text(
+                                    text = "→",
+                                    color = du.textMuted,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = du.bgSurface,
+                                border = BorderStroke(1.dp, du.borderSubtle)
+                            ) {
+                                Text(
+                                    text = edge.to,
+                                    color = du.textPrimary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val LATEX_SYMBOLS = listOf(
+    "\\alpha" to "α", "\\beta" to "β", "\\gamma" to "γ", "\\delta" to "δ",
+    "\\epsilon" to "ε", "\\varepsilon" to "ε", "\\zeta" to "ζ", "\\eta" to "η",
+    "\\theta" to "θ", "\\lambda" to "λ", "\\mu" to "μ", "\\nu" to "ν",
+    "\\xi" to "ξ", "\\pi" to "π", "\\rho" to "ρ", "\\sigma" to "σ",
+    "\\tau" to "τ", "\\phi" to "φ", "\\varphi" to "φ", "\\chi" to "χ",
+    "\\psi" to "ψ", "\\omega" to "ω",
+    "\\Gamma" to "Γ", "\\Delta" to "Δ", "\\Theta" to "Θ", "\\Lambda" to "Λ",
+    "\\Pi" to "Π", "\\Sigma" to "Σ", "\\Phi" to "Φ", "\\Psi" to "Ψ", "\\Omega" to "Ω",
+    "\\infty" to "∞", "\\partial" to "∂", "\\nabla" to "∇", "\\sum" to "∑",
+    "\\prod" to "∏", "\\int" to "∫", "\\sqrt" to "√", "\\pm" to "±",
+    "\\mp" to "∓", "\\times" to "×", "\\div" to "÷", "\\cdot" to "·",
+    "\\leq" to "≤", "\\le" to "≤", "\\geq" to "≥", "\\ge" to "≥",
+    "\\neq" to "≠", "\\ne" to "≠", "\\approx" to "≈", "\\equiv" to "≡",
+    "\\rightarrow" to "→", "\\to" to "→", "\\leftarrow" to "←",
+    "\\Rightarrow" to "⇒", "\\Leftrightarrow" to "⇔", "\\in" to "∈",
+    "\\notin" to "∉", "\\subset" to "⊂", "\\subseteq" to "⊆",
+    "\\cup" to "∪", "\\cap" to "∩", "\\forall" to "∀", "\\exists" to "∃"
+)
+
+private val SUPERSCRIPT_MAP = mapOf(
+    '0' to '⁰', '1' to '¹', '2' to '²', '3' to '³', '4' to '⁴',
+    '5' to '⁵', '6' to '⁶', '7' to '⁷', '8' to '⁸', '9' to '⁹',
+    '+' to '⁺', '-' to '⁻', '=' to '⁼', '(' to '⁽', ')' to '⁾',
+    'n' to 'ⁿ', 'i' to 'ⁱ', 'x' to 'ˣ', 'y' to 'ʸ', 'a' to 'ᵃ',
+    'b' to 'ᵇ', 'c' to 'ᶜ', 'd' to 'ᵈ', 'e' to 'ᵉ', 'f' to 'ᶠ',
+    'g' to 'ᵍ', 'h' to 'ʰ', 'j' to 'ʲ', 'k' to 'ᵏ', 'l' to 'ˡ',
+    'm' to 'ᵐ', 'o' to 'ᵒ', 'p' to 'ᵖ', 'r' to 'ʳ', 's' to 'ˢ',
+    't' to 'ᵗ', 'u' to 'ᵘ', 'v' to 'ᵛ', 'w' to 'ʷ', 'z' to 'ᶻ'
+)
+
+private val SUBSCRIPT_MAP = mapOf(
+    '0' to '₀', '1' to '₁', '2' to '₂', '3' to '₃', '4' to '₄',
+    '5' to '₅', '6' to '₆', '7' to '₇', '8' to '₈', '9' to '₉',
+    '+' to '₊', '-' to '₋', '=' to '₌', '(' to '₍', ')' to '₎',
+    'a' to 'ₐ', 'e' to 'ₑ', 'h' to 'ₕ', 'i' to 'ᵢ', 'j' to 'ⱼ',
+    'k' to 'ₖ', 'l' to 'ₗ', 'm' to 'ₘ', 'n' to 'ₙ', 'o' to 'ₒ',
+    'p' to 'ₚ', 'r' to 'ᵣ', 's' to 'ₛ', 't' to 'ₜ', 'u' to 'ᵤ',
+    'v' to 'ᵥ', 'x' to 'ₓ'
+)
+
+private val MATHBB_MAP = mapOf(
+    'R' to "ℝ", 'N' to "ℕ", 'Z' to "ℤ", 'Q' to "ℚ",
+    'C' to "ℂ", 'P' to "ℙ", 'E' to "𝔼", 'F' to "𝔽", 'H' to "ℍ"
+)
+
+private val MATRIX_RE = Regex("""\\begin\{(p|b|v|V)?matrix\}([\s\S]*?)\\end\{(?:p|b|v|V)?matrix\}""")
+
+private fun readBraceGroup(s: String, start: Int): Pair<String, Int>? {
+    if (start >= s.length || s[start] != '{') return null
+    var depth = 0
+    var i = start
+    while (i < s.length) {
+        when (s[i]) {
+            '{' -> depth++
+            '}' -> {
+                depth--
+                if (depth == 0) return s.substring(start + 1, i) to (i + 1)
+            }
+        }
+        i++
+    }
+    return null
+}
+
+private fun toScript(text: String, map: Map<Char, Char>, fallbackPrefix: String): String {
+    val mapped = text.map { map[it] }
+    return if (mapped.all { it != null }) {
+        mapped.joinToString("")
+    } else if (text.length == 1) {
+        "$fallbackPrefix$text"
+    } else {
+        "$fallbackPrefix($text)"
+    }
+}
+
+private fun formatLatexExpr(raw: String): String {
+    var s = raw.trim()
+    // Matrices: \begin{pmatrix} a & b \\ c & d \end{pmatrix}
+    s = MATRIX_RE.replace(s) { m ->
+        val (open, close) = when (m.groupValues[1]) {
+            "p" -> "(" to ")"
+            "b" -> "[" to "]"
+            "v" -> "|" to "|"
+            "V" -> "‖" to "‖"
+            else -> "" to ""
+        }
+        val rows = m.groupValues[2].trim().split("\\\\").map { row ->
+            row.split("&").joinToString("  ") { cell -> formatLatexExpr(cell.trim()) }
+        }
+        if (rows.size == 1) "$open${rows.first()}$close"
+        else rows.joinToString("\n") { "$open $it $close" }
+    }
+
+    // \frac{a}{b} with nested braces support
+    var guard = 0
+    while (guard++ < 16) {
+        val idx = s.indexOf("\\frac")
+        if (idx == -1) break
+        var p = idx + 5
+        while (p < s.length && s[p].isWhitespace()) p++
+        val num = readBraceGroup(s, p) ?: break
+        p = num.second
+        while (p < s.length && s[p].isWhitespace()) p++
+        val den = readBraceGroup(s, p) ?: break
+        val nStr = formatLatexExpr(num.first)
+        val dStr = formatLatexExpr(den.first)
+        val nFmt = if (nStr.length == 1) nStr else "($nStr)"
+        val dFmt = if (dStr.length == 1) dStr else "($dStr)"
+        s = s.substring(0, idx) + "$nFmt/$dFmt" + s.substring(den.second)
+    }
+
+    // \sqrt{x} with nested braces support
+    guard = 0
+    while (guard++ < 16) {
+        val idx = s.indexOf("\\sqrt")
+        if (idx == -1) break
+        var p = idx + 5
+        while (p < s.length && s[p].isWhitespace()) p++
+        val inner = readBraceGroup(s, p) ?: break
+        val v = formatLatexExpr(inner.first)
+        val fmt = if (v.length == 1) "√$v" else "√($v)"
+        s = s.substring(0, idx) + fmt + s.substring(inner.second)
+    }
+
+    // \mathbb{R}, \text{...}, \mathrm{...}, \mathbf{...}
+    guard = 0
+    while (guard++ < 16) {
+        val idx = s.indexOf("\\mathbb")
+        if (idx == -1) break
+        var p = idx + 7
+        while (p < s.length && s[p].isWhitespace()) p++
+        val inner = readBraceGroup(s, p) ?: break
+        val replaced = inner.first.trim().map { MATHBB_MAP[it] ?: it.toString() }.joinToString("")
+        s = s.substring(0, idx) + replaced + s.substring(inner.second)
+    }
+    for (cmd in listOf("\\text", "\\mathrm", "\\mathbf", "\\mathit")) {
+        guard = 0
+        while (guard++ < 16) {
+            val idx = s.indexOf(cmd)
+            if (idx == -1) break
+            var p = idx + cmd.length
+            while (p < s.length && s[p].isWhitespace()) p++
+            val inner = readBraceGroup(s, p) ?: break
+            s = s.substring(0, idx) + inner.first + s.substring(inner.second)
+        }
+    }
+
+    for ((cmd, uni) in LATEX_SYMBOLS) {
+        s = s.replace(cmd, uni)
+    }
+    s = s.replace("\\left", "").replace("\\right", "")
+    s = s.replace("\\,", " ").replace("\\;", " ").replace("\\!", "")
+
+    // Superscripts & subscripts: ^{...}, ^x, _{...}, _x
+    val out = StringBuilder(s.length)
+    var i = 0
+    while (i < s.length) {
+        val ch = s[i]
+        if (ch == '^' || ch == '_') {
+            val map = if (ch == '^') SUPERSCRIPT_MAP else SUBSCRIPT_MAP
+            val grp = readBraceGroup(s, i + 1)
+            if (grp != null) {
+                out.append(toScript(grp.first.trim(), map, ch.toString()))
+                i = grp.second
+                continue
+            } else if (i + 1 < s.length && !s[i + 1].isWhitespace()) {
+                out.append(map[s[i + 1]] ?: "$ch${s[i + 1]}")
+                i += 2
+                continue
+            }
+        }
+        out.append(ch)
+        i++
+    }
+    return out.toString().trim()
 }
 
 @Composable
@@ -548,6 +967,42 @@ private fun appendInlineMarkdown(
                 append(" ${source.substring(i + 1, end)} ")
                 pop()
                 i = end + 1
+                continue
+            }
+        }
+
+        // Inline LaTeX: $...$ or \(...\)
+        if (source[i] == '$' && i + 1 < len && source[i + 1] != '$' && !source[i + 1].isWhitespace()) {
+            val end = source.indexOf('$', i + 1)
+            if (end > i + 1 && !source[end - 1].isWhitespace()) {
+                val inner = source.substring(i + 1, end)
+                pushStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Serif,
+                        fontStyle = FontStyle.Italic,
+                        color = du.textPrimary
+                    )
+                )
+                append(formatLatexExpr(inner))
+                pop()
+                i = end + 1
+                continue
+            }
+        }
+        if (i + 1 < len && source.startsWith("\\(", i)) {
+            val end = source.indexOf("\\)", i + 2)
+            if (end > i + 2) {
+                val inner = source.substring(i + 2, end)
+                pushStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Serif,
+                        fontStyle = FontStyle.Italic,
+                        color = du.textPrimary
+                    )
+                )
+                append(formatLatexExpr(inner))
+                pop()
+                i = end + 2
                 continue
             }
         }
@@ -764,22 +1219,93 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
             continue
         }
 
-        // Quote > ...
+        // Display Math block: $$...$$ or \[...\]
+        if (trimmed.startsWith("$$")) {
+            flushPara()
+            val afterOpen = trimmed.removePrefix("$$")
+            if (afterOpen.trimEnd().endsWith("$$") && afterOpen.trim().length > 2) {
+                blocks += MdBlock.MathBlock(afterOpen.trim().removeSuffix("$$").trim())
+                idx++
+            } else {
+                val mathLines = mutableListOf<String>()
+                if (afterOpen.isNotBlank()) mathLines += afterOpen
+                idx++
+                while (idx < lines.size && !lines[idx].trim().endsWith("$$")) {
+                    mathLines += lines[idx]
+                    idx++
+                }
+                if (idx < lines.size) {
+                    val last = lines[idx].trim().removeSuffix("$$")
+                    if (last.isNotBlank()) mathLines += last
+                    idx++
+                }
+                blocks += MdBlock.MathBlock(mathLines.joinToString("\n").trim())
+            }
+            continue
+        }
+        if (trimmed.startsWith("\\[")) {
+            flushPara()
+            val afterOpen = trimmed.removePrefix("\\[")
+            if (afterOpen.trimEnd().endsWith("\\]")) {
+                blocks += MdBlock.MathBlock(afterOpen.trim().removeSuffix("\\]").trim())
+                idx++
+            } else {
+                val mathLines = mutableListOf<String>()
+                if (afterOpen.isNotBlank()) mathLines += afterOpen
+                idx++
+                while (idx < lines.size && !lines[idx].trim().endsWith("\\]")) {
+                    mathLines += lines[idx]
+                    idx++
+                }
+                if (idx < lines.size) {
+                    val last = lines[idx].trim().removeSuffix("\\]")
+                    if (last.isNotBlank()) mathLines += last
+                    idx++
+                }
+                blocks += MdBlock.MathBlock(mathLines.joinToString("\n").trim())
+            }
+            continue
+        }
+
+        // Quote > ... (supports nesting: >> ...)
         if (trimmed.startsWith(">")) {
             flushPara()
+            val depth = trimmed.takeWhile { it == '>' }.length.coerceIn(1, 4)
             val quoteLines = mutableListOf<String>()
             while (idx < lines.size && lines[idx].trim().startsWith(">")) {
-                quoteLines += lines[idx].trim().removePrefix(">").trimStart()
+                val lt = lines[idx].trim()
+                val stripped = lt.dropWhile { it == '>' }.trimStart()
+                quoteLines += stripped
                 idx++
             }
-            blocks += MdBlock.Quote(quoteLines.joinToString("\n"))
+            blocks += MdBlock.Quote(quoteLines.joinToString("\n"), depth = depth)
+            continue
+        }
+
+        // Compute leading indentation for nested lists/checkboxes (2 spaces or 1 tab = 1 level)
+        val leadingIndent = (line.takeWhile { it == ' ' || it == '\t' }
+            .sumOf { if (it == '\t') 2L else 1L } / 2L).toInt().coerceIn(0, 4)
+
+        // Task list checkbox: - [ ] / - [x] / * [ ] / * [x]
+        if ((trimmed.startsWith("- [ ] ") || trimmed.startsWith("* [ ] ")) && trimmed.length >= 6) {
+            flushPara()
+            blocks += MdBlock.TaskItem(checked = false, text = trimmed.substring(6).trim(), indent = leadingIndent)
+            idx++
+            continue
+        }
+        if ((trimmed.startsWith("- [x] ") || trimmed.startsWith("- [X] ") ||
+                trimmed.startsWith("* [x] ") || trimmed.startsWith("* [X] ")) && trimmed.length >= 6
+        ) {
+            flushPara()
+            blocks += MdBlock.TaskItem(checked = true, text = trimmed.substring(6).trim(), indent = leadingIndent)
+            idx++
             continue
         }
 
         // Unordered list - or *
         if ((trimmed.startsWith("- ") || trimmed.startsWith("* ")) && trimmed.length > 2) {
             flushPara()
-            blocks += MdBlock.ListItem("•", trimmed.substring(2).trim())
+            blocks += MdBlock.ListItem("•", trimmed.substring(2).trim(), indent = leadingIndent)
             idx++
             continue
         }
@@ -788,7 +1314,11 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
         val dotIdx = trimmed.indexOf(". ")
         if (dotIdx in 1..3 && trimmed.substring(0, dotIdx).all { it.isDigit() }) {
             flushPara()
-            blocks += MdBlock.ListItem(trimmed.substring(0, dotIdx + 1), trimmed.substring(dotIdx + 2).trim())
+            blocks += MdBlock.ListItem(
+                trimmed.substring(0, dotIdx + 1),
+                trimmed.substring(dotIdx + 2).trim(),
+                indent = leadingIndent
+            )
             idx++
             continue
         }
