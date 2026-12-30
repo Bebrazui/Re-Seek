@@ -397,13 +397,31 @@ fun ChatScreen(
         viewModel.stopLiveMode()
     }
 
+    fun formatConversationText(): String =
+        viewModel.messages.joinToString("\n\n") { msg ->
+            val role = if (msg.fromUser) AppI18n.s("Вы", "You") else "DeepSeek"
+            "### $role\n${msg.text}"
+        }
+
     fun copyWholeConversation() {
         if (viewModel.messages.isEmpty()) return
-        val text = viewModel.messages.joinToString("\n\n") { msg ->
-            val role = if (msg.fromUser) AppI18n.s("Вы", "You") else "DeepSeek"
-            "$role:\n${msg.text}"
+        clipboard.setText(AnnotatedString(formatConversationText()))
+    }
+
+    fun shareConversation() {
+        if (viewModel.messages.isEmpty()) return
+        val title = viewModel.session?.title?.takeIf { it.isNotBlank() } ?: "Re:seek"
+        viewModel.createShareLinkForCurrentChat { result ->
+            val shareText = result.getOrNull()?.shareUrl ?: "# $title\n\n${formatConversationText()}"
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                putExtra(Intent.EXTRA_TEXT, shareText)
+            }
+            runCatching {
+                context.startActivity(Intent.createChooser(shareIntent, AppI18n.s("Поделиться чатом", "Share chat")))
+            }
         }
-        clipboard.setText(AnnotatedString(text))
     }
 
     fun openStoragePermissionSettings() {
@@ -590,7 +608,11 @@ fun ChatScreen(
                     DropdownMenu(
                         expanded = showMoreMenu,
                         onDismissRequest = { showMoreMenu = false },
-                        containerColor = du.bgSurface
+                        containerColor = du.bgSurface,
+                        shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                        border = BorderStroke(1.dp, du.borderSubtle)
                     ) {
                         DropdownMenuItem(
                             text = { Text(tr("Новый чат", "New chat"), color = du.textBody) },
@@ -612,6 +634,14 @@ fun ChatScreen(
                             onClick = {
                                 showMoreMenu = false
                                 copyWholeConversation()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(tr("Поделиться чатом", "Share chat"), color = du.textBody) },
+                            enabled = viewModel.messages.isNotEmpty(),
+                            onClick = {
+                                showMoreMenu = false
+                                shareConversation()
                             }
                         )
                         DropdownMenuItem(
@@ -1170,6 +1200,13 @@ fun ChatScreen(
         AttachMenuBottomSheet(
             onPickPhoto = { launchPicker(PickerTargetKind.PHOTO) },
             onPickFile = { launchPicker(PickerTargetKind.FILE) },
+            onPickVideo = {
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    type = "video/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                }
+                runCatching { pickCustomLauncher.launch(Intent.createChooser(intent, AppI18n.s("Выберите видео", "Select video"))) }
+            },
             onDismiss = { showAttachSheet = false }
         )
     }

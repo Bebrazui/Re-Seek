@@ -11,9 +11,11 @@
 
 <a href="docs/social-preview.png"><img src="docs/social-preview.png" alt="Re:seek — native Android client for DeepSeek with an on-device Alpine agent" width="100%"/></a>
 
-Native Android client for DeepSeek in Kotlin and Jetpack Compose — built directly on the SSE/WebSocket protocol with an embedded Alpine Linux `proot` shell agent, Shizuku phone automation, a system Digital Assistant floating overlay, Live Voice without third-party API keys, declarative HTTPS connectors, selective cross-chat memory, scheduled automations, and sandboxed HTML/SVG artifact previews.
+**Not an API wrapper or third-party proxy.** Re:seek is a full native Android client for DeepSeek **rewritten from scratch** in Kotlin and Jetpack Compose. It signs in directly to your **official DeepSeek account** (`chat.deepseek.com`), syncs your real chats and history, and speaks the official SSE/WebSocket protocol natively — with no custom backend, no API keys, and no intermediaries.
 
-**[Download Latest APK (`v0.7.0`)](https://github.com/Bebrazui/Re-Seek/releases/latest)** · **No analytics/crash telemetry (official Shumei/HIF checks only) · Android 8.0+ (`arm64-v8a`) · MIT**
+On top of the official client foundation, it adds an embedded Alpine Linux `proot` shell agent, Shizuku phone automation, a system Digital Assistant floating overlay, Live Voice and native ASR/TTS, declarative HTTPS connectors, selective cross-chat memory, scheduled automations, and sandboxed HTML/SVG artifact previews.
+
+**[Download Latest APK (`v0.9.0`)](https://github.com/Bebrazui/Re-Seek/releases/latest)** · **Official DeepSeek accounts · No API keys or proxy server · No analytics telemetry (official Shumei/HIF checks only) · Android 8.0+ (`arm64-v8a`) · MIT**
 
 > If Re:seek is useful to you, please **[star the repository](https://github.com/Bebrazui/Re-Seek/stargazers)** — it helps other Android and AI-agent developers find the project.
 

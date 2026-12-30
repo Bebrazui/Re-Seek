@@ -386,12 +386,7 @@ internal fun ServerLimitsSectionContent(
     }
 
     // 1. Server quotas block (/api/v0/chat/status)
-    Surface(
-        shape = RoundedCornerShape(ThemeTokens.RadiusXl),
-        color = du.bgSurface,
-        border = BorderStroke(1.dp, du.borderSubtle),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    SettingsGroup(title = tr("Квоты сервера", "Server quotas")) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -404,12 +399,6 @@ internal fun ServerLimitsSectionContent(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = tr("Серверные лимиты DeepSeek", "DeepSeek server limits"),
-                        color = du.textPrimary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
                     val checkedLabel = serverStatus?.let {
                         val ts = it.generatedAtSec?.let { sec -> (sec * 1000.0).toLong() } ?: it.fetchedAtMs
                         tr(
@@ -424,39 +413,33 @@ internal fun ServerLimitsSectionContent(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(ThemeTokens.RadiusMd),
-                    color = du.bgCode,
-                    border = BorderStroke(1.dp, du.borderSubtle),
+                Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                        .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
                         .clickable(enabled = !loadingServerStatus, onClick = onRefreshServerStatus)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (loadingServerStatus) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(13.dp),
-                                strokeWidth = 1.6.dp,
-                                color = du.textPrimary
-                            )
-                        } else {
-                            Icon(
-                                imageVector = AppIcons.Refresh,
-                                contentDescription = tr("Обновить", "Refresh"),
-                                tint = du.textPrimary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        Text(
-                            text = tr("Обновить", "Refresh"),
-                            color = du.textPrimary,
-                            style = MaterialTheme.typography.labelMedium
+                    if (loadingServerStatus) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 1.6.dp,
+                            color = du.textPrimary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = AppIcons.Refresh,
+                            contentDescription = tr("Обновить", "Refresh"),
+                            tint = du.textMuted,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
+                    Text(
+                        text = tr("Обновить", "Refresh"),
+                        color = du.textMuted,
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
             }
 
@@ -537,7 +520,6 @@ internal fun ServerLimitsSectionContent(
                 Surface(
                     shape = RoundedCornerShape(ThemeTokens.RadiusMd),
                     color = du.bgCode,
-                    border = BorderStroke(1.dp, du.borderSubtle),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -569,25 +551,13 @@ internal fun ServerLimitsSectionContent(
     }
 
     // 2. Local token windows & budgets
-    Surface(
-        shape = RoundedCornerShape(ThemeTokens.RadiusXl),
-        color = du.bgSurface,
-        border = BorderStroke(1.dp, du.borderSubtle),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    SettingsGroup(title = tr("Локальные окна", "Local windows")) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = tr("Расход по окнам и локальные пороги", "Window usage and local budgets"),
-                color = du.textPrimary,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-
             LimitWindowBar(
                 label = tr("Последние 5 часов", "Last 5 hours"),
                 used = tokenStats.last5hTokens,

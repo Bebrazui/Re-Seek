@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.deepseekclient"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.9.0"
+        versionCode = 10
+        versionName = "0.10.0"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -33,8 +33,12 @@ android {
     }
     buildTypes {
         getByName("release") {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             if (releaseKeystoreFile != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -70,7 +74,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
-    implementation("com.tencent.liteav:LiteAVSDK_TRTC:13.4.0.20477")
+    implementation("ru.noties:jlatexmath-android:0.2.0")
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
     debugImplementation("androidx.compose.ui:ui-tooling:1.7.8")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

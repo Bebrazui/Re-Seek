@@ -142,6 +142,7 @@ class DeepSeekApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ru.noties.jlatexmath.JLatexMathAndroid.init(this)
         container = AppContainer(this)
     }
 }

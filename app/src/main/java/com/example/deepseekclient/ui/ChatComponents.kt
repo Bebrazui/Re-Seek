@@ -816,7 +816,11 @@ fun TopUsageBadge(usage: UsageMetrics) {
         DropdownMenu(
             expanded = detailsOpen,
             onDismissRequest = { detailsOpen = false },
-            containerColor = du.bgSurface
+            containerColor = du.bgSurface,
+            shape = RoundedCornerShape(ThemeTokens.RadiusLg),
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = BorderStroke(1.dp, du.borderSubtle)
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1193,7 +1197,9 @@ fun DeepUpgradeComposer(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        attachments.forEach { att ->
+                        attachments
+                            .filterNot { it.localId.startsWith("vid_frame_") || it.localId.startsWith("vid_audio_") }
+                            .forEach { att ->
                             AttachmentPreviewCard(
                                 att = att,
                                 onRemove = { onRemoveAttachment(att.localId) },
@@ -1203,132 +1209,139 @@ fun DeepUpgradeComposer(
                     }
                 }
 
-                AnimatedVisibility(
-                    visible = dictating || dictationFinishing,
-                    enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                    exit = fadeOut(tween(140)) + shrinkVertically(tween(160))
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (dictationPartial.isNotBlank()) {
-                            Text(
-                                text = dictationPartial,
-                                color = du.textPrimary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 2.dp)
-                            )
-                        }
-                        Row(
+                AnimatedContent(
+                    targetState = dictating || dictationFinishing,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + expandVertically(tween(220))) togetherWith
+                            (fadeOut(tween(140)) + shrinkVertically(tween(180)))
+                    },
+                    label = "composer_dictation_morph"
+                ) { isVoiceMode ->
+                    if (isVoiceMode) {
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = du.bgSurfaceSub,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onCancelDictation)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = AppIcons.Close,
-                                        contentDescription = tr("Отмена", "Cancel"),
-                                        tint = du.textMuted,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                            if (dictationPartial.isNotBlank()) {
+                                Text(
+                                    text = dictationPartial,
+                                    color = du.textPrimary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 2.dp)
+                                )
                             }
-                            DictationWaveform(
-                                level = if (dictationFinishing) 0.1f else dictationLevel,
-                                modifier = Modifier.weight(1f).height(28.dp)
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = du.textPrimary,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .clickable(enabled = !dictationFinishing, onClick = onFinishDictation)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (dictationFinishing) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = du.bgPage
-                                        )
-                                    } else {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = du.bgSurfaceSub,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onCancelDictation)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = AppIcons.Check,
-                                            contentDescription = tr("Готово", "Done"),
-                                            tint = du.bgPage,
-                                            modifier = Modifier.size(18.dp)
+                                            imageVector = AppIcons.Close,
+                                            contentDescription = tr("Отмена", "Cancel"),
+                                            tint = du.textMuted,
+                                            modifier = Modifier.size(16.dp)
                                         )
+                                    }
+                                }
+                                DictationWaveform(
+                                    level = if (dictationFinishing) 0.1f else dictationLevel,
+                                    modifier = Modifier.weight(1f).height(28.dp)
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = du.textPrimary,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .clickable(enabled = !dictationFinishing, onClick = onFinishDictation)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (dictationFinishing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = du.bgPage
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = AppIcons.Check,
+                                                contentDescription = tr("Готово", "Done"),
+                                                tint = du.bgPage,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                }
-
-                if (!dictating && !dictationFinishing) Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 2.dp, vertical = 4.dp)
-                ) {
-                    if (promptState.text.isEmpty()) {
-                        Text(
-                            text = tr("Сообщение для DeepSeek", "Message DeepSeek"),
-                            color = du.textDim,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    val receiveContentListener = remember(onPasteUris) {
-                        ReceiveContentListener { transferableContent ->
-                            if (!transferableContent.hasMediaType(MediaType.Image)) {
-                                return@ReceiveContentListener transferableContent
-                            }
-                            val uris = mutableListOf<android.net.Uri>()
-                            val remaining = transferableContent.consume { item ->
-                                val uri = item.uri
-                                if (uri != null) {
-                                    uris += uri
-                                    true
-                                } else {
-                                    false
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp, vertical = 4.dp)
+                            ) {
+                                if (promptState.text.isEmpty()) {
+                                    Text(
+                                        text = tr("Сообщение для DeepSeek", "Message DeepSeek"),
+                                        color = du.textDim,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
+                                val receiveContentListener = remember(onPasteUris) {
+                                    ReceiveContentListener { transferableContent ->
+                                        if (!transferableContent.hasMediaType(MediaType.Image)) {
+                                            return@ReceiveContentListener transferableContent
+                                        }
+                                        val uris = mutableListOf<android.net.Uri>()
+                                        val remaining = transferableContent.consume { item ->
+                                            val uri = item.uri
+                                            if (uri != null) {
+                                                uris += uri
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        if (uris.isNotEmpty()) {
+                                            onPasteUris(uris)
+                                        }
+                                        remaining
+                                    }
+                                }
+                                BasicTextField(
+                                    state = promptState,
+                                    lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
+                                    cursorBrush = SolidColor(du.textPrimary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .contentReceiver(receiveContentListener)
+                                        .onFocusChanged { focused = it.isFocused }
+                                )
                             }
-                            if (uris.isNotEmpty()) {
-                                onPasteUris(uris)
-                            }
-                            remaining
-                        }
-                    }
-                    BasicTextField(
-                        state = promptState,
-                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = du.textPrimary),
-                        cursorBrush = SolidColor(du.textPrimary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .contentReceiver(receiveContentListener)
-                            .onFocusChanged { focused = it.isFocused }
-                    )
-                }
 
-                if (!dictating && !dictationFinishing) Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                     Surface(
                         shape = CircleShape,
                         color = du.bgSurfaceSub,
@@ -1462,8 +1475,11 @@ fun DeepUpgradeComposer(
                             }
                         }
                     }
+                    }
                 }
             }
+        }
+        }
         }
 
         if (showReasoningSlider) {
@@ -1578,6 +1594,8 @@ private fun AttachmentPreviewCard(
                         Icon(
                             imageVector = when {
                                 isContainer -> AppIcons.Terminal
+                                com.example.deepseekclient.data.LocalMediaProcessor.isVideo("", att.name) -> AppIcons.Play
+                                com.example.deepseekclient.data.LocalMediaProcessor.isAudio("", att.name) -> AppIcons.VoiceLive
                                 att.isImage -> AppIcons.Photo
                                 else -> AppIcons.Paperclip
                             },
@@ -1602,14 +1620,26 @@ private fun AttachmentPreviewCard(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(du.bgPage.copy(alpha = 0.65f)),
+                            .background(du.bgPage.copy(alpha = 0.72f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = du.textPrimary
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        ) {
+                            LinearProgressIndicator(
+                                color = du.textPrimary,
+                                trackColor = du.bgSurfaceSub,
+                                modifier = Modifier.fillMaxWidth().height(2.5.dp)
+                            )
+                            Text(
+                                text = att.statusText.ifBlank { tr("Загрузка...", "Uploading...") },
+                                color = du.textMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -1664,6 +1694,7 @@ private fun AttachmentPreviewCard(
 fun AttachMenuBottomSheet(
     onPickPhoto: () -> Unit,
     onPickFile: () -> Unit,
+    onPickVideo: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
@@ -1719,6 +1750,15 @@ fun AttachMenuBottomSheet(
                     onClick = {
                         onDismiss()
                         onPickFile()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                AttachSheetTile(
+                    title = tr("Видео", "Video"),
+                    icon = AppIcons.Play,
+                    onClick = {
+                        onDismiss()
+                        onPickVideo()
                     },
                     modifier = Modifier.weight(1f)
                 )
@@ -3100,7 +3140,6 @@ fun DeepUpgradeSettingsScreen(
                         Surface(
                             shape = RoundedCornerShape(ThemeTokens.RadiusMd),
                             color = du.bgCode,
-                            border = BorderStroke(1.dp, du.borderSubtle),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -3339,7 +3378,6 @@ fun DeepUpgradeSettingsScreen(
                         Surface(
                             shape = RoundedCornerShape(ThemeTokens.RadiusMd),
                             color = du.bgCode,
-                            border = BorderStroke(1.dp, du.borderSubtle),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -3358,7 +3396,6 @@ fun DeepUpgradeSettingsScreen(
                                 Surface(
                                     shape = RoundedCornerShape(ThemeTokens.RadiusMd),
                                     color = du.bgSurface,
-                                    border = BorderStroke(1.dp, du.borderSubtle),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(

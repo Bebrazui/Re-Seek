@@ -71,11 +71,11 @@ data class CompletionPayload(
         put("ref_file_ids", JSONArray(refFileIds))
         put("thinking_enabled", thinkingEnabled)
         put("search_enabled", searchEnabled)
-        put("audio_id", audioId ?: JSONObject.NULL)
+        audioId?.takeIf { it.isNotBlank() }?.let { put("audio_id", it) }
         put("preempt", preempt)
-        put("model_type", modelType ?: JSONObject.NULL)
-        put("action", action ?: JSONObject.NULL)
-        put("client_stream_id", clientStreamId ?: JSONObject.NULL)
+        modelType?.takeIf { it.isNotBlank() }?.let { put("model_type", it) }
+        action?.takeIf { it.isNotBlank() }?.let { put("action", it) }
+        clientStreamId?.takeIf { it.isNotBlank() }?.let { put("client_stream_id", it) }
         put("shumei_device_id", shumeiDeviceId)
     }
 }

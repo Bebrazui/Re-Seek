@@ -25,7 +25,21 @@ object ChatSessionParser {
             ?: root.optJSONObject("biz_data")
             ?: root
         val session = data.optJSONObject("chat_session")
-            ?: throw IllegalArgumentException("Response does not contain data.chat_session")
+            ?: run {
+                val biz = root.optJSONObject("data")
+                val bizCode = biz?.optInt("biz_code", 0) ?: root.optInt("biz_code", 0)
+                val bizMsg = biz?.optString("biz_msg").orEmpty().ifBlank { root.optString("biz_msg") }
+                val code = root.optInt("code", 0)
+                val msg = root.optString("msg").orEmpty()
+                val detail = buildString {
+                    if (bizCode in setOf(40002, 40003, 40005, 40306) || code in setOf(40002, 40003, 40005, 40306)) {
+                        append("Сессия истекла (INVALID_TOKEN). Выйдите и войдите заново.")
+                    } else if (bizCode != 0 || bizMsg.isNotBlank()) append("biz_code=$bizCode $bizMsg".trim())
+                    else if (code != 0 || msg.isNotBlank()) append("code=$code $msg".trim())
+                    else append(responseBody.trim().take(240))
+                }
+                throw IllegalArgumentException("No data.chat_session: $detail")
+            }
         val ttl = data.optInt("ttl_seconds").takeIf { data.has("ttl_seconds") && !data.isNull("ttl_seconds") }
         return parseObject(session, ttl)
     }

@@ -164,10 +164,10 @@ fun AlpineFileCard(
                     Image(
                         bitmap = imagePreview,
                         contentDescription = displayName,
-                        contentScale = ContentScale.Fit,
+                        contentScale = ContentScale.FillWidth,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = 520.dp)
+                            .heightIn(min = 120.dp, max = 460.dp)
                     )
                 }
                 Row(
@@ -333,7 +333,7 @@ private fun DownloadFileButton(
 }
 
 @Composable
-private fun FullscreenImageViewer(
+internal fun FullscreenImageViewer(
     bitmap: ImageBitmap,
     title: String,
     saving: Boolean,

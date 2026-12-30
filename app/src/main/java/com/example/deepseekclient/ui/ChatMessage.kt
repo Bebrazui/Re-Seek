@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.BorderStroke
@@ -108,6 +109,40 @@ data class ChatMessage(
     val uiBlocks: List<ChatUiBlock> = emptyList()
 )
 
+private fun saveImageBitmapToGallery(
+    context: android.content.Context,
+    bitmap: androidx.compose.ui.graphics.ImageBitmap,
+    rawName: String?
+): Boolean = runCatching {
+    val safeBase = rawName
+        ?.substringBeforeLast('.')
+        ?.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        ?.takeIf { it.isNotBlank() }
+        ?: "reseek_${System.currentTimeMillis()}"
+    val fileName = "$safeBase.jpg"
+    val androidBitmap = bitmap.asAndroidBitmap()
+    val values = android.content.ContentValues().apply {
+        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, fileName)
+        put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/ReSeek")
+            put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+        }
+    }
+    val resolver = context.contentResolver
+    val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        ?: return@runCatching false
+    val ok = resolver.openOutputStream(uri)?.use { out ->
+        androidBitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
+    } ?: false
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+        values.clear()
+        values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+    }
+    ok
+}.getOrDefault(false)
+
 @Composable
 fun MessageBubble(
     message: ChatMessage,
@@ -127,7 +162,40 @@ fun MessageBubble(
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     var copied by remember { mutableStateOf(false) }
+    var viewingAttachment by remember { mutableStateOf<MessageAttachmentPreview?>(null) }
+    var savingAttachment by remember { mutableStateOf(false) }
+    val savedToast = tr("Сохранено", "Saved")
+    val saveFailedToast = tr("Ошибка сохранения", "Save failed")
+
+    viewingAttachment?.let { att ->
+        val bmp = att.preview
+        if (bmp != null) {
+            FullscreenImageViewer(
+                bitmap = bmp,
+                title = att.fileName?.takeIf { it.isNotBlank() } ?: tr("Фото", "Photo"),
+                saving = savingAttachment,
+                onSave = {
+                    if (!savingAttachment) {
+                        savingAttachment = true
+                        scope.launch {
+                            val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                saveImageBitmapToGallery(context, bmp, att.fileName)
+                            }
+                            savingAttachment = false
+                            android.widget.Toast.makeText(
+                                context,
+                                if (saved) savedToast else saveFailedToast,
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                },
+                onDismiss = { viewingAttachment = null }
+            )
+        }
+    }
 
     val revealAlpha = remember { Animatable(0f) }
     val revealOffset = remember { Animatable(5f) }
@@ -193,7 +261,15 @@ fun MessageBubble(
                                 shape = RoundedCornerShape(ThemeTokens.RadiusLg),
                                 color = du.bgCode,
                                 border = BorderStroke(1.dp, du.borderSubtle),
-                                modifier = Modifier.size(74.dp)
+                                modifier = Modifier
+                                    .size(74.dp)
+                                    .then(
+                                        if (item.isImage && item.preview != null) {
+                                            Modifier.clickable { viewingAttachment = item }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
                             ) {
                                 if (item.isImage && item.preview != null) {
                                     Image(
@@ -235,7 +311,11 @@ fun MessageBubble(
                 }
             }
 
-            if (!isStreaming && message.messageId != null) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !isStreaming && message.messageId != null,
+                enter = fadeIn(tween(180)) + expandVertically(tween(180)),
+                exit = fadeOut(tween(120)) + shrinkVertically(tween(120))
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     horizontalArrangement = Arrangement.End,
@@ -275,7 +355,19 @@ fun MessageBubble(
                 message.text
             ) {
                 val base = if (message.blocks.isNotEmpty()) {
-                    message.blocks
+                    val lastRespIdx = message.blocks.indexOfLast { it.type == ChatBlockType.RESPONSE }
+                    val blocksRespLen = message.blocks
+                        .filter { it.type == ChatBlockType.RESPONSE }
+                        .sumOf { it.text.length }
+                    when {
+                        message.text.isNotBlank() && lastRespIdx < 0 ->
+                            message.blocks + ChatStreamBlock(ChatBlockType.RESPONSE, message.text)
+                        message.text.length > blocksRespLen + 4 && lastRespIdx >= 0 ->
+                            message.blocks.toMutableList().apply {
+                                this[lastRespIdx] = this[lastRespIdx].copy(text = message.text)
+                            }
+                        else -> message.blocks
+                    }
                 } else {
                     buildList {
                         if (message.thinking.isNotBlank()) add(ChatStreamBlock(ChatBlockType.THINK, message.thinking))
@@ -303,7 +395,7 @@ fun MessageBubble(
                 message.uiBlocks.isNotEmpty()
             val waitingForStream = isStreaming && !hasAnyContent
 
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth().animateContentSize(animationSpec = tween(220, easing = easeOut))) {
                 AnimatedContent(
                     targetState = waitingForStream,
                     transitionSpec = {

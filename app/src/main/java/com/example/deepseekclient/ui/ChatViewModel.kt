@@ -27,8 +27,6 @@ import com.example.deepseekclient.data.AttachmentTarget
 import com.example.deepseekclient.data.ChatBlockType
 import com.example.deepseekclient.data.ChatHistoryParser
 import com.example.deepseekclient.data.ChatHistoryResult
-import com.example.deepseekclient.data.TrtcCallEngine
-import com.example.deepseekclient.data.TrtcCallEvent
 import com.example.deepseekclient.data.ChatLimitError
 import com.example.deepseekclient.data.ChatMessageSearchMatch
 import com.example.deepseekclient.data.ChatSession
@@ -120,7 +118,8 @@ data class ChatAttachment(
 @Immutable
 data class MessageAttachmentPreview(
     val isImage: Boolean,
-    val preview: ImageBitmap? = null
+    val preview: ImageBitmap? = null,
+    val fileName: String? = null
 )
 
 class ChatViewModel(private val container: AppContainer) : ViewModel() {
@@ -128,7 +127,6 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private val authRepo = container.authRepo
     private val chatRepo = container.chatRepo
     private val callRepo = container.callRepo
-    private var trtcCallEngine: TrtcCallEngine? = null
     private var activeTrtcSessionId: String? = null
     private var trtcModeActive = false
     private var liveCallJob: Job? = null
@@ -145,6 +143,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var syncChatsJob: Job? = null
     private val tokenStatsStore = container.tokenStatsStore
     private val voiceRepo = container.voiceRepo
+    private val shareApi = com.example.deepseekclient.data.DeepSeekShareApi(container.transport)
 
     private var memorySnapshot by mutableStateOf(memoryStore.snapshot())
     var autoMemoryEnabled by mutableStateOf(memorySnapshot.autoMemoryEnabled)
@@ -1097,7 +1096,151 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     if (it.target == AttachmentTarget.CHAT) it.copy(statusText = stage) else it
                 }
             }
+            val effectiveUri = uriFallback ?: localFile?.let { Uri.fromFile(it) }
             when {
+                effectiveUri != null && com.example.deepseekclient.data.LocalMediaProcessor.isVideo(mime, displayName) -> {
+                    onStage(AppI18n.s("Извлекаю кадры...", "Extracting frames..."))
+                    val summary = com.example.deepseekclient.data.LocalMediaProcessor.extractVideoFrames(appContext, effectiveUri, maxFrames = 4)
+                    val firstFrame = summary.frameFiles.firstOrNull()
+                        ?: error(AppI18n.s("Не удалось извлечь кадры из видео", "Failed to extract frames from video"))
+                    onStage(AppI18n.s("Загружаю кадры...", "Uploading frames..."))
+                    val firstDto = fileUploadRepo.uploadHostFile(firstFrame, "image/jpeg", thinkingEnabled = thinkingEnabled, onStage = onStage)
+                    summary.frameFiles.drop(1).forEachIndexed { idx, frame ->
+                        runCatching {
+                            val dto = fileUploadRepo.uploadHostFile(frame, "image/jpeg", thinkingEnabled = thinkingEnabled, onStage = {})
+                            attachments.add(
+                                ChatAttachment(
+                                    localId = "vid_frame_${localId}_${idx + 2}",
+                                    name = "${displayName.substringBeforeLast('.')}_frame_${idx + 2}.jpg",
+                                    isImage = true,
+                                    sizeBytes = frame.length(),
+                                    statusText = AppI18n.s("Готово", "Ready"),
+                                    serverId = dto.id,
+                                    uploading = false,
+                                    target = AttachmentTarget.CHAT
+                                )
+                            )
+                        }
+                    }
+                    // Extract and analyze video audio track (ASR + YAMNet)
+                    runCatching {
+                        val pcm = com.example.deepseekclient.data.LocalMediaProcessor.decodeAudioToPcm16k(appContext, effectiveUri)
+                        if (pcm.isNotEmpty()) {
+                            val sec = pcm.size / 16000.0
+                            onStage(AppI18n.s("Распознаю звук видео...", "Transcribing video audio..."))
+                            val lang = if (isEnglishUi) "en" else "ru"
+                            var asrError: Throwable? = null
+                            val asr = voiceRepo.startAsrSession(
+                                preferredLanguage = lang,
+                                onPartialText = {},
+                                onFailure = { asrError = it }
+                            )
+                            val pcmBytes = ByteArray(pcm.size * 2)
+                            for (i in pcm.indices) {
+                                val s = pcm[i].toInt()
+                                pcmBytes[i * 2] = (s and 0xFF).toByte()
+                                pcmBytes[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
+                            }
+                            var offset = 0
+                            while (offset < pcmBytes.size && asrError == null) {
+                                val end = minOf(offset + 3200, pcmBytes.size)
+                                asr.sendPcmChunk(pcmBytes.copyOfRange(offset, end))
+                                offset = end
+                            }
+                            val transcript = runCatching { asr.finishAndAwait(timeoutMs = 15_000L).transcript }.getOrDefault("").trim()
+                            val soundTimeline = runCatching {
+                                com.example.deepseekclient.data.YamnetAudioClassifier.classifyTimeline(appContext, pcm, onStage = onStage)
+                            }.getOrDefault("")
+                            if (transcript.isNotEmpty() || soundTimeline.isNotBlank()) {
+                                val infoFile = File(appContext.cacheDir, "${displayName.substringBeforeLast('.').ifBlank { "video" }}_audio.txt")
+                                infoFile.writeText(
+                                    buildString {
+                                        appendLine("Аудиодорожка видео: $displayName")
+                                        appendLine("Длительность: ${String.format(java.util.Locale.US, "%.1f", sec)} с")
+                                        if (soundTimeline.isNotBlank()) {
+                                            appendLine()
+                                            appendLine("Звуковые события (YAMNet):")
+                                            appendLine(soundTimeline)
+                                        }
+                                        if (transcript.isNotEmpty()) {
+                                            appendLine()
+                                            appendLine("Расшифровка речи:")
+                                            appendLine(transcript)
+                                        }
+                                    },
+                                    Charsets.UTF_8
+                                )
+                                val audioDto = fileUploadRepo.uploadHostFile(infoFile, "text/plain", thinkingEnabled = thinkingEnabled, onStage = {})
+                                attachments.add(
+                                    ChatAttachment(
+                                        localId = "vid_audio_$localId",
+                                        name = infoFile.name,
+                                        isImage = false,
+                                        sizeBytes = infoFile.length(),
+                                        statusText = AppI18n.s("Готово", "Ready"),
+                                        serverId = audioDto.id,
+                                        uploading = false,
+                                        target = AttachmentTarget.CHAT
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    firstDto
+                }
+                effectiveUri != null && com.example.deepseekclient.data.LocalMediaProcessor.isAudio(mime, displayName) -> {
+                    onStage(AppI18n.s("Декодирую аудио...", "Decoding audio..."))
+                    val pcm = com.example.deepseekclient.data.LocalMediaProcessor.decodeAudioToPcm16k(appContext, effectiveUri)
+                    if (pcm.isEmpty()) error(AppI18n.s("Не удалось декодировать аудио", "Failed to decode audio"))
+                    val sec = pcm.size / 16000.0
+                    onStage(AppI18n.s("Распознаю речь...", "Transcribing audio..."))
+                    val lang = if (isEnglishUi) "en" else "ru"
+                    var asrError: Throwable? = null
+                    val asr = voiceRepo.startAsrSession(
+                        preferredLanguage = lang,
+                        onPartialText = {},
+                        onFailure = { asrError = it }
+                    )
+                    val pcmBytes = ByteArray(pcm.size * 2)
+                    for (i in pcm.indices) {
+                        val s = pcm[i].toInt()
+                        pcmBytes[i * 2] = (s and 0xFF).toByte()
+                        pcmBytes[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
+                    }
+                    val chunkSize = 3200
+                    var offset = 0
+                    while (offset < pcmBytes.size && asrError == null) {
+                        val end = minOf(offset + chunkSize, pcmBytes.size)
+                        asr.sendPcmChunk(pcmBytes.copyOfRange(offset, end))
+                        offset = end
+                    }
+                    val transcript = runCatching { asr.finishAndAwait(timeoutMs = 15_000L).transcript }.getOrDefault("").trim()
+                    val soundTimeline = runCatching {
+                        com.example.deepseekclient.data.YamnetAudioClassifier.classifyTimeline(appContext, pcm, onStage = onStage)
+                    }.getOrDefault("")
+                    val infoFile = File(appContext.cacheDir, "${displayName.substringBeforeLast('.').ifBlank { "audio" }}.txt")
+                    infoFile.writeText(
+                        buildString {
+                            appendLine("Аудиофайл: $displayName")
+                            appendLine("Длительность: ${String.format(java.util.Locale.US, "%.1f", sec)} с")
+                            if (soundTimeline.isNotBlank()) {
+                                appendLine()
+                                appendLine("Звуковые события (YAMNet):")
+                                appendLine(soundTimeline)
+                            }
+                            if (transcript.isNotEmpty()) {
+                                appendLine()
+                                appendLine("Расшифровка речи:")
+                                appendLine(transcript)
+                            } else {
+                                appendLine("Речь не распознана (возможно, в файле только музыка или шум).")
+                            }
+                        },
+                        Charsets.UTF_8
+                    )
+                    onStage(AppI18n.s("Загружаю...", "Uploading..."))
+                    fileUploadRepo.uploadHostFile(infoFile, "text/plain", thinkingEnabled = thinkingEnabled, onStage = onStage)
+                }
                 localFile != null && localFile.isFile ->
                     fileUploadRepo.uploadHostFile(localFile, mime, thinkingEnabled = thinkingEnabled, onStage = onStage)
                 uriFallback != null ->
@@ -1549,6 +1692,19 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun createShareLinkForCurrentChat(onResult: (Result<com.example.deepseekclient.data.SharedChatItem>) -> Unit) {
+        val currentSessionId = session?.id?.takeIf { it.isNotBlank() }
+        val messageIds = messages.mapNotNull { it.messageId }.distinct()
+        if (currentSessionId == null || messageIds.isEmpty()) {
+            onResult(Result.failure(IllegalStateException("Нет сообщений с ID для создания ссылки")))
+            return
+        }
+        viewModelScope.launch {
+            val res = runCatching { shareApi.createShare(currentSessionId, messageIds) }
+            onResult(res)
+        }
+    }
+
     fun toggleAgentMode() {
         val next = !agentEnabled
         agentEnabled = next
@@ -1970,7 +2126,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         limitError = null
 
         val previews = readyAttachments.map {
-            MessageAttachmentPreview(isImage = it.isImage, preview = it.preview)
+            MessageAttachmentPreview(
+                isImage = it.isImage,
+                preview = it.preview,
+                fileName = it.name
+            )
         }
         val activeQuote = quotedText?.takeIf { it.isNotBlank() }
         val basePrompt = typedText.ifBlank { "Изучи прикреплённые файлы и помоги с ними." }
@@ -2113,6 +2273,17 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
         if (mem.isNotEmpty()) {
             parts += "[USER MEM]\n$mem"
+        }
+        if (!temporaryChatMode) {
+            val recentTitles = sessionList
+                .asSequence()
+                .filter { it.id != session?.id && !it.title.isNullOrBlank() }
+                .take(3)
+                .map { "- ${it.title.orEmpty().trim().take(80)}" }
+                .toList()
+            if (recentTitles.isNotEmpty()) {
+                parts += "[RECENT CHATS]\n${recentTitles.joinToString("\n")}"
+            }
         }
         val lang = responseLanguage.trim()
         if (lang.isNotEmpty()) {
@@ -4156,24 +4327,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 when (startResult) {
                     is CallStartResult.Ready -> {
-                        activeTrtcSessionId = startResult.room.sessionId
-                        trtcModeActive = true
-                        val engine = TrtcCallEngine(appContext) { ev ->
-                            viewModelScope.launch { handleTrtcCallEvent(ev) }
-                        }
-                        trtcCallEngine = engine
-                        val initErr = runCatching {
-                            engine.start(startResult.room, initiallyMuted = liveState.muted)
-                        }.exceptionOrNull()
-                        if (initErr != null) {
-                            stopTrtcInternals(notifyServer = true)
-                            startFallbackLiveVoice(
-                                note = AppI18n.s(
-                                    "TRTC: ${initErr.message ?: initErr.javaClass.simpleName} · резервный Live",
-                                    "TRTC: ${initErr.message ?: initErr.javaClass.simpleName} · Live fallback"
-                                )
+                        callRepo.stopCall(startResult.room.sessionId)
+                        startFallbackLiveVoice(
+                            note = AppI18n.s(
+                                "Live-режим (без TRTC SDK)",
+                                "Live mode (TRTC SDK removed)"
                             )
-                        }
+                        )
                         return@launch
                     }
                     is CallStartResult.Rejected -> {
@@ -4206,62 +4366,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         startLiveMicLoop()
     }
 
-    private fun handleTrtcCallEvent(event: TrtcCallEvent) {
-        if (!liveState.active || !trtcModeActive) return
-        when (event) {
-            TrtcCallEvent.Connected -> {
-                liveState = liveState.copy(
-                    phase = if (liveState.muted) LiveVoicePhase.MUTED else LiveVoicePhase.LISTENING,
-                    timingSummary = "TRTC",
-                    errorText = null
-                )
-            }
-            is TrtcCallEvent.AgentStateChanged -> {
-                val nextPhase = when (event.state) {
-                    2 -> LiveVoicePhase.PROCESSING
-                    3 -> LiveVoicePhase.SPEAKING
-                    else -> if (liveState.muted) LiveVoicePhase.MUTED else LiveVoicePhase.LISTENING
-                }
-                liveState = liveState.copy(phase = nextPhase, errorText = null)
-            }
-            is TrtcCallEvent.Volumes -> {
-                liveState = liveState.copy(
-                    micLevel = if (liveState.muted) 0f else event.userLevel,
-                    speakerLevel = event.speakerLevel
-                )
-            }
-            is TrtcCallEvent.RemoteEnded -> {
-                liveState = liveState.copy(
-                    phase = LiveVoicePhase.ERROR,
-                    errorText = event.reason,
-                    micLevel = 0f,
-                    speakerLevel = 0f
-                )
-                stopTrtcInternals(notifyServer = true)
-            }
-            is TrtcCallEvent.Error -> {
-                liveState = liveState.copy(
-                    phase = LiveVoicePhase.ERROR,
-                    errorText = event.message,
-                    micLevel = 0f,
-                    speakerLevel = 0f
-                )
-            }
-            TrtcCallEvent.Disconnected -> {
-                if (liveState.phase != LiveVoicePhase.ERROR) {
-                    stopLiveMode()
-                }
-            }
-        }
-    }
-
     private fun stopTrtcInternals(notifyServer: Boolean) {
         val sid = activeTrtcSessionId
         activeTrtcSessionId = null
         trtcModeActive = false
-        val engine = trtcCallEngine
-        trtcCallEngine = null
-        engine?.stop()
         if (notifyServer && !sid.isNullOrBlank()) {
             viewModelScope.launch(Dispatchers.IO) {
                 callRepo.stopCall(sid)
@@ -4388,7 +4496,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun stopLiveMode() {
         liveCallJob?.cancel()
         liveCallJob = null
-        if (trtcModeActive || trtcCallEngine != null || activeTrtcSessionId != null) {
+        if (trtcModeActive || activeTrtcSessionId != null) {
             stopTrtcInternals(notifyServer = true)
         }
         liveMicJob?.cancel()
@@ -4403,7 +4511,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun toggleLiveMute() {
         val nextMuted = !liveState.muted
         if (trtcModeActive) {
-            trtcCallEngine?.setMuted(nextMuted)
+            // TRTC SDK removed
             val nextPhase = when {
                 nextMuted && liveState.phase == LiveVoicePhase.LISTENING -> LiveVoicePhase.MUTED
                 !nextMuted && liveState.phase == LiveVoicePhase.MUTED -> LiveVoicePhase.LISTENING
@@ -4454,7 +4562,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun interruptLiveTurn() {
         if (!liveState.active) return
         if (trtcModeActive) {
-            trtcCallEngine?.sendInterrupt()
+            // TRTC SDK removed
             liveState = liveState.copy(
                 phase = if (liveState.muted) LiveVoicePhase.MUTED else LiveVoicePhase.LISTENING,
                 speakerLevel = 0f

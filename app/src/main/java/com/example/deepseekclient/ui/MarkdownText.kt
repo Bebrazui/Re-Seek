@@ -405,27 +405,67 @@ private fun StreamingBlockFadeIn(
 @Composable
 private fun MarkdownMathBlock(expr: String) {
     val du = MaterialTheme.deepUpgrade
-    val formatted = remember(expr) { formatLatexExpr(expr) }
+    val textColorArgb = du.textPrimary.let {
+        android.graphics.Color.argb(
+            (it.alpha * 255).toInt(),
+            (it.red * 255).toInt(),
+            (it.green * 255).toInt(),
+            (it.blue * 255).toInt()
+        )
+    }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val textSizePx = with(density) { 17.sp.toPx() }
+    val drawable = remember(expr, textColorArgb, textSizePx) {
+        runCatching {
+            ru.noties.jlatexmath.JLatexMathDrawable.builder(expr.trim())
+                .textSize(textSizePx)
+                .color(textColorArgb)
+                .background(android.graphics.Color.TRANSPARENT)
+                .build()
+        }.getOrNull()
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(ThemeTokens.RadiusMd),
         color = du.bgSurfaceSub,
         border = BorderStroke(1.dp, du.borderSubtle)
     ) {
-        SelectionContainer {
-            Text(
-                text = formatted,
-                color = du.textPrimary,
-                fontFamily = FontFamily.Serif,
-                fontStyle = FontStyle.Italic,
-                fontSize = 16.sp,
-                lineHeight = 24.sp,
-                softWrap = false,
+        if (drawable != null) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 12.dp)
-            )
+            ) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        android.widget.ImageView(ctx).apply {
+                            adjustViewBounds = true
+                            scaleType = android.widget.ImageView.ScaleType.FIT_START
+                        }
+                    },
+                    update = { iv ->
+                        iv.setImageDrawable(drawable)
+                    }
+                )
+            }
+        } else {
+            val formatted = remember(expr) { formatLatexExpr(expr) }
+            SelectionContainer {
+                Text(
+                    text = formatted,
+                    color = du.textPrimary,
+                    fontFamily = FontFamily.Serif,
+                    fontStyle = FontStyle.Italic,
+                    fontSize = 16.sp,
+                    lineHeight = 24.sp,
+                    softWrap = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                )
+            }
         }
     }
 }
@@ -656,6 +696,57 @@ private fun toScript(text: String, map: Map<Char, Char>, fallbackPrefix: String)
         "$fallbackPrefix$text"
     } else {
         "$fallbackPrefix($text)"
+    }
+}
+
+private fun parseLatexColor(name: String): Color? = when (name.trim().lowercase()) {
+    "red" -> Color(0xFFE05252)
+    "blue" -> Color(0xFF5A9BFF)
+    "green" -> Color(0xFF4CC38A)
+    "orange" -> Color(0xFFF09A42)
+    "yellow" -> Color(0xFFE8C94F)
+    "purple", "violet" -> Color(0xFFA77BFF)
+    "cyan", "teal" -> Color(0xFF4CC9C0)
+    "pink", "magenta" -> Color(0xFFE879B9)
+    "gray", "grey" -> Color(0xFF9A9A9A)
+    "white" -> Color(0xFFFFFFFF)
+    "black" -> Color(0xFF111111)
+    else -> name.trim().removePrefix("#").takeIf { it.length == 6 }?.toLongOrNull(16)
+        ?.let { Color(0xFF000000L or it) }
+}
+
+private fun AnnotatedString.Builder.appendInlineLatex(raw: String, defaultColor: Color) {
+    val s = raw.trim()
+    var i = 0
+    while (i < s.length) {
+        val tcIdx = s.indexOf("\\textcolor", i)
+        if (tcIdx != -1) {
+            if (tcIdx > i) {
+                pushStyle(SpanStyle(fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, color = defaultColor))
+                append(formatLatexExpr(s.substring(i, tcIdx)))
+                pop()
+            }
+            var p = tcIdx + 10
+            while (p < s.length && s[p].isWhitespace()) p++
+            val colGrp = readBraceGroup(s, p)
+            if (colGrp != null) {
+                p = colGrp.second
+                while (p < s.length && s[p].isWhitespace()) p++
+                val txtGrp = readBraceGroup(s, p)
+                if (txtGrp != null) {
+                    val c = parseLatexColor(colGrp.first) ?: defaultColor
+                    pushStyle(SpanStyle(fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, color = c))
+                    append(formatLatexExpr(txtGrp.first))
+                    pop()
+                    i = txtGrp.second
+                    continue
+                }
+            }
+        }
+        pushStyle(SpanStyle(fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, color = defaultColor))
+        append(formatLatexExpr(s.substring(i)))
+        pop()
+        break
     }
 }
 
@@ -976,15 +1067,7 @@ private fun appendInlineMarkdown(
             val end = source.indexOf('$', i + 1)
             if (end > i + 1 && !source[end - 1].isWhitespace()) {
                 val inner = source.substring(i + 1, end)
-                pushStyle(
-                    SpanStyle(
-                        fontFamily = FontFamily.Serif,
-                        fontStyle = FontStyle.Italic,
-                        color = du.textPrimary
-                    )
-                )
-                append(formatLatexExpr(inner))
-                pop()
+                appendInlineLatex(inner, du.textPrimary)
                 i = end + 1
                 continue
             }
@@ -993,15 +1076,7 @@ private fun appendInlineMarkdown(
             val end = source.indexOf("\\)", i + 2)
             if (end > i + 2) {
                 val inner = source.substring(i + 2, end)
-                pushStyle(
-                    SpanStyle(
-                        fontFamily = FontFamily.Serif,
-                        fontStyle = FontStyle.Italic,
-                        color = du.textPrimary
-                    )
-                )
-                append(formatLatexExpr(inner))
-                pop()
+                appendInlineLatex(inner, du.textPrimary)
                 i = end + 2
                 continue
             }

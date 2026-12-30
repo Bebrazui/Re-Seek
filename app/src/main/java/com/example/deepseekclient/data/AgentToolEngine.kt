@@ -420,8 +420,10 @@ class AgentToolExecutor(
             }.trimEnd()
         }
         if (autoMemoryEnabled) {
-            parts += "[MEM] <=${MemoryFactPolicy.MAX_FACTS} lasting facts only (no temp/guesses): " +
-                "memory.save(fact)|memory.update(query,fact)|memory.forget(query) via json:tool."
+            parts += "[MEM] <=${MemoryFactPolicy.MAX_FACTS} lasting facts only. " +
+                "Prioritize communication style, tone, response preferences, and stable user profile. " +
+                "Do NOT save one-off tasks, temporary notes, app feature/tool updates, or guesses. " +
+                "Tools: memory.save(fact)|memory.update(query,fact)|memory.forget(query) via json:tool."
         }
         responseLanguage.trim().takeIf { it.isNotEmpty() }?.let { lang ->
             parts += "[LANG] $lang"

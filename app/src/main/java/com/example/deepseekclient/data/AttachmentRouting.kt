@@ -43,6 +43,9 @@ object AttachmentRouting {
         mimeType: String,
         sizeBytes: Long
     ): AttachmentTarget {
+        if (LocalMediaProcessor.isAudio(mimeType, fileName) || LocalMediaProcessor.isVideo(mimeType, fileName)) {
+            return AttachmentTarget.CHAT
+        }
         val isImage = mimeType.lowercase(Locale.ROOT).startsWith("image/")
         if (isContainerPreferredName(fileName)) return AttachmentTarget.CONTAINER
         if (!isImage && sizeBytes > CONTAINER_SIZE_THRESHOLD_BYTES) return AttachmentTarget.CONTAINER

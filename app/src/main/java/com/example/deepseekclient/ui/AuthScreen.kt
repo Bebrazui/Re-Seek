@@ -674,28 +674,28 @@ fun AuthScreen(
                         }
                     }
                 }
-
-                Spacer(Modifier.height(14.dp))
-
-                Text(
-                    text = if (registerMode) {
-                        tr("Уже есть аккаунт? Войти", "Already have an account? Sign in")
-                    } else {
-                        tr("Нет аккаунта? Зарегистрироваться", "No account? Sign up")
-                    },
-                    color = du.textMuted,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
-                        .clickable(enabled = !busy) {
-                            registerMode = !registerMode
-                            errorMsg = null
-                            infoMsg = null
-                        }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                )
             }
             }
+
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                text = if (registerMode) {
+                    tr("Уже есть аккаунт? Войти", "Already have an account? Sign in")
+                } else {
+                    tr("Нет аккаунта? Зарегистрироваться", "No account? Sign up")
+                },
+                color = du.textMuted,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                    .clickable(enabled = !busy) {
+                        registerMode = !registerMode
+                        errorMsg = null
+                        infoMsg = null
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            )
         }
     }
 }
