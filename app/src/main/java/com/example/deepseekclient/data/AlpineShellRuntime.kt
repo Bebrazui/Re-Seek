@@ -84,7 +84,12 @@ class AlpineShellRuntime(context: Context) {
                 appContext.assets.open(ALPINE_ASSET).use { rawStream ->
                     val digest = MessageDigest.getInstance("SHA-256")
                     DigestInputStream(rawStream, digest).use { verifiedStream ->
-                        TarGzExtractor.extract(verifiedStream, rootDir)
+                        val nonClosing = object : java.io.FilterInputStream(verifiedStream) {
+                            override fun close() {
+                                // Let outer use-blocks close rawStream after draining trailing bytes.
+                            }
+                        }
+                        TarGzExtractor.extract(nonClosing, rootDir)
                         val drain = ByteArray(4096)
                         while (verifiedStream.read(drain) >= 0) {
                             // Ensure trailing compressed bytes are hashed if gzip ended early.

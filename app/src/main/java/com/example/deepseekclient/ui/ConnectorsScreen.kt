@@ -130,6 +130,7 @@ fun ConnectorsScreen(
     onImportZip: (ByteArray, String) -> Unit = { _, _ -> },
     onConfirmImport: () -> Unit = {},
     onDismissImport: () -> Unit = {},
+    onAddMcpServer: (String, String, String) -> Unit = { _, _, _ -> },
     onRemoveCustom: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -313,6 +314,10 @@ fun ConnectorsScreen(
             busy = importBusy,
             error = localZipError ?: importError,
             onSubmitUrl = { onImportUrl(importUrl) },
+            onAddMcp = { name, url, token ->
+                onAddMcpServer(name, url, token)
+                showAddDialog = false
+            },
             onPickZip = {
                 zipPickerLauncher.launch(
                     arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
@@ -805,10 +810,15 @@ private fun AddConnectorDialog(
     busy: Boolean,
     error: String?,
     onSubmitUrl: () -> Unit,
+    onAddMcp: (name: String, url: String, token: String) -> Unit,
     onPickZip: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val du = MaterialTheme.deepUpgrade
+    var isMcpTab by remember { mutableStateOf(false) }
+    var mcpName by remember { mutableStateOf("") }
+    var mcpUrl by remember { mutableStateOf("") }
+    var mcpToken by remember { mutableStateOf("") }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -825,6 +835,85 @@ private fun AddConnectorDialog(
                     color = du.textPrimary,
                     style = MaterialTheme.typography.titleSmall
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(ThemeTokens.RadiusMd))
+                        .background(du.bgCode)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(false to tr("Пакет", "Package"), true to "MCP").forEach { (mcp, label) ->
+                        val active = isMcpTab == mcp
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(ThemeTokens.RadiusSm))
+                                .clickable(enabled = !busy) { isMcpTab = mcp },
+                            shape = RoundedCornerShape(ThemeTokens.RadiusSm),
+                            color = if (active) du.bgSurface else du.bgCode
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (active) du.textPrimary else du.textMuted,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+                if (isMcpTab) {
+                    Text(
+                        text = tr(
+                            "Подключение удалённого MCP-сервера по HTTPS (JSON-RPC).",
+                            "Connect a remote MCP server over HTTPS (JSON-RPC)."
+                        ),
+                        color = du.textMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    McpDialogField(mcpName, { mcpName = it }, tr("Название (необязательно)", "Name (optional)"), !busy)
+                    McpDialogField(mcpUrl, { mcpUrl = it }, "https://example.com/mcp", !busy)
+                    McpDialogField(mcpToken, { mcpToken = it }, tr("Токен (необязательно)", "Token (optional)"), !busy, isSecret = true)
+                    if (!error.isNullOrBlank()) {
+                        Text(
+                            text = error,
+                            color = du.accentDanger,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = onDismiss, enabled = !busy) {
+                            Text(
+                                text = tr("Отмена", "Cancel"),
+                                color = du.textMuted,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val canAdd = !busy && mcpUrl.trim().startsWith("https://")
+                        Surface(
+                            shape = RoundedCornerShape(ThemeTokens.RadiusPill),
+                            color = if (canAdd) du.textPrimary else du.bgSurfaceSub,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(ThemeTokens.RadiusPill))
+                                .clickable(enabled = canAdd) { onAddMcp(mcpName, mcpUrl, mcpToken) }
+                        ) {
+                            Text(
+                                text = if (busy) "…" else tr("Добавить", "Add"),
+                                color = if (canAdd) du.bgPage else du.textDim,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                } else {
                 Text(
                     text = tr(
                         "Укажите HTTPS-ссылку на .zip архив или manifest.json, либо выберите .zip с устройства.",
@@ -935,8 +1024,54 @@ private fun AddConnectorDialog(
                         )
                     }
                 }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun McpDialogField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    enabled: Boolean,
+    isSecret: Boolean = false
+) {
+    val du = MaterialTheme.deepUpgrade
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(ThemeTokens.RadiusMd),
+        color = du.bgCode,
+        border = BorderStroke(1.dp, du.borderSubtle)
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            enabled = enabled,
+            singleLine = true,
+            visualTransformation = if (isSecret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+            textStyle = MaterialTheme.typography.bodySmall.copy(
+                color = du.textPrimary,
+                fontFamily = FontFamily.Monospace
+            ),
+            cursorBrush = SolidColor(du.textPrimary),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            decorationBox = { inner ->
+                Box {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            color = du.textDim,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    inner()
+                }
+            }
+        )
     }
 }
 

@@ -1064,6 +1064,7 @@ fun ChatScreen(
                 onImportZip = viewModel::prepareConnectorImportFromZip,
                 onConfirmImport = viewModel::confirmConnectorImport,
                 onDismissImport = viewModel::dismissConnectorImport,
+                onAddMcpServer = viewModel::addMcpServer,
                 onRemoveCustom = viewModel::removeCustomConnector,
                 onDismiss = { showConnectorsPage = false }
             )

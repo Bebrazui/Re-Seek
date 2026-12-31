@@ -600,6 +600,120 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         connectorImportError = null
     }
 
+    fun addMcpServer(rawName: String, rawUrl: String, rawToken: String) {
+        val trimmedUrl = rawUrl.trim()
+        val uri = runCatching { android.net.Uri.parse(trimmedUrl) }.getOrNull()
+        val scheme = uri?.scheme?.lowercase()
+        val host = uri?.host?.lowercase()
+        if (scheme != "https" || host.isNullOrBlank()) {
+            connectorImportError = AppI18n.s(
+                "Укажите корректный HTTPS URL MCP-сервера.",
+                "Enter a valid HTTPS MCP server URL."
+            )
+            return
+        }
+        val baseName = rawName.trim().ifBlank { host }
+        val slug = baseName.lowercase()
+            .replace(Regex("[^a-z0-9]+"), "_")
+            .trim('_')
+            .take(24)
+            .ifBlank { "server" }
+        val id = "mcp_${slug}_${(System.currentTimeMillis() % 10000L)}"
+        val hasToken = rawToken.trim().isNotEmpty()
+        connectorImportBusy = true
+        connectorImportError = null
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(connectorRepo.rootDir, id).apply { mkdirs() }
+                    val path = uri.encodedPath?.takeIf { it.isNotBlank() } ?: "/"
+                    val origin = "https://$host" + (if (uri.port > 0) ":${uri.port}" else "")
+                    val manifest = org.json.JSONObject().apply {
+                        put("api", 1)
+                        put("id", id)
+                        put("name", baseName)
+                        put("version", "1.0.0")
+                        put("description", "MCP server: $origin$path")
+                        put("category", "MCP")
+                        put("recommended", false)
+                        put("base_url", origin)
+                        put("hosts", org.json.JSONArray().put(host))
+                        put("auth", org.json.JSONObject().apply {
+                            put("type", if (hasToken) "bearer" else "none")
+                            put("header", "Authorization")
+                            put("prefix", "Bearer ")
+                        })
+                        put("tools", org.json.JSONArray().apply {
+                            put(org.json.JSONObject().apply {
+                                put("name", "${id}.list_tools")
+                                put("title", "Список инструментов")
+                                put("description", "Запросить список доступных инструментов MCP-сервера (tools/list).")
+                                put("risk", "read")
+                                put("params", org.json.JSONArray())
+                                put("request", org.json.JSONObject().apply {
+                                    put("method", "POST")
+                                    put("path", path)
+                                    put("headers", org.json.JSONObject().put("Content-Type", "application/json"))
+                                    put("body", """{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}""")
+                                    put("body_args", false)
+                                })
+                                put("response", org.json.JSONObject().apply {
+                                    put("max_items", 50)
+                                    put("max_chars", 6000)
+                                })
+                            })
+                            put(org.json.JSONObject().apply {
+                                put("name", "${id}.call_tool")
+                                put("title", "Вызов инструмента")
+                                put("description", "Вызвать инструмент MCP-сервера (tools/call) с именем tool и JSON-аргументами.")
+                                put("risk", "write")
+                                put("params", org.json.JSONArray().apply {
+                                    put(org.json.JSONObject().apply {
+                                        put("name", "tool")
+                                        put("type", "string")
+                                        put("required", true)
+                                        put("description", "Имя MCP-инструмента")
+                                    })
+                                    put(org.json.JSONObject().apply {
+                                        put("name", "arguments")
+                                        put("type", "string")
+                                        put("required", false)
+                                        put("description", "JSON-объект аргументов")
+                                        put("default", "{}")
+                                    })
+                                })
+                                put("request", org.json.JSONObject().apply {
+                                    put("method", "POST")
+                                    put("path", path)
+                                    put("headers", org.json.JSONObject().put("Content-Type", "application/json"))
+                                    put("body", """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"{tool}","arguments":{arguments}}}""")
+                                    put("body_args", false)
+                                })
+                                put("response", org.json.JSONObject().apply {
+                                    put("max_items", 50)
+                                    put("max_chars", 6000)
+                                })
+                            })
+                        })
+                    }
+                    java.io.File(dir, "manifest.json").writeText(manifest.toString(2))
+                    if (hasToken) {
+                        connectorSecrets.put(id, rawToken.trim())
+                    }
+                    connectorRepo.setEnabled(id, true)
+                }
+            }
+            connectorImportBusy = false
+            result.onFailure { e ->
+                connectorImportError = e.message ?: AppI18n.s("Не удалось добавить MCP-сервер", "Failed to add MCP server")
+            }.onSuccess {
+                refreshConnectors()
+                agentDirectiveSent = false
+                connectorsDirectiveSent = false
+            }
+        }
+    }
+
     fun removeCustomConnector(id: String) {
         connectorBusyId = id
         viewModelScope.launch {
